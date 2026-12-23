@@ -2,12 +2,14 @@ package commands
 
 import (
 	"fmt"
-	"strings"
+	"slices"
 
 	"github.com/bwmarrin/discordgo"
 
 	"github.com/alfhgp/bangboo/internal/games/race"
 )
+
+const animalsPerRow = 5
 
 func raceCommand() Command {
 	minRunners := float64(race.MinRunners)
@@ -52,7 +54,8 @@ func raceCommand() Command {
 			return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 				Type: discordgo.InteractionResponseChannelMessageWithSource,
 				Data: &discordgo.InteractionResponseData{
-					Embeds: []*discordgo.MessageEmbed{raceLobbyEmbed(r)},
+					Embeds:     []*discordgo.MessageEmbed{raceLobbyEmbed(r)},
+					Components: raceLobbyComponents(r),
 				},
 			})
 		},
@@ -65,9 +68,46 @@ func raceLobbyEmbed(r *race.Race) *discordgo.MessageEmbed {
 		Description: "Ninguém escolheu um animal ainda.",
 		Color:       0xFF6B00,
 		Fields: []*discordgo.MessageEmbedField{
-			{Name: "Animais", Value: strings.Join(r.Animals, " ")},
 			{Name: "Distância", Value: fmt.Sprint(r.Goal), Inline: true},
 			{Name: "Criada por", Value: "<@" + r.HostID + ">", Inline: true},
 		},
 	}
+}
+
+func raceLobbyComponents(r *race.Race) []discordgo.MessageComponent {
+	rows := make([]discordgo.MessageComponent, 0, len(r.Animals)/animalsPerRow+1)
+
+	for row := range slices.Chunk(r.Animals, animalsPerRow) {
+		buttons := make([]discordgo.MessageComponent, 0, len(row))
+
+		for _, animal := range row {
+			position := len(rows)*animalsPerRow + len(buttons)
+
+			buttons = append(buttons, discordgo.Button{
+				CustomID: fmt.Sprintf("race:join:%d", position),
+				Emoji:    &discordgo.ComponentEmoji{Name: animal},
+				Style:    discordgo.SecondaryButton,
+			})
+		}
+
+		rows = append(rows, discordgo.ActionsRow{Components: buttons})
+	}
+
+	rows = append(rows, discordgo.ActionsRow{
+		Components: []discordgo.MessageComponent{
+			discordgo.Button{
+				CustomID: "race:start",
+				Label:    fmt.Sprintf("Iniciar 0/%d", race.MinRunners),
+				Style:    discordgo.SuccessButton,
+				Disabled: true,
+			},
+			discordgo.Button{
+				CustomID: "race:cancel",
+				Label:    "Cancelar",
+				Style:    discordgo.DangerButton,
+			},
+		},
+	})
+
+	return rows
 }
