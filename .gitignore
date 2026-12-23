@@ -1,0 +1,14 @@
+# Devenv
+.devenv*
+devenv.local.nix
+devenv.local.yaml
+
+# direnv
+.direnv
+
+# Environment
+.env
+
+# Build output
+/bangboo
+/bin/
