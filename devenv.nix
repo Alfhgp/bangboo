@@ -12,6 +12,9 @@
     golangci-lint
     delve
     go-tools
+    sqlite
+    sqlc
+    goose
   ];
 
   dotenv.disableHint = true;

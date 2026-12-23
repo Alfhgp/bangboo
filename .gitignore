@@ -12,3 +12,8 @@ devenv.local.yaml
 # Build output
 /bangboo
 /bin/
+
+# SQLite
+*.db
+*.db-shm
+*.db-wal

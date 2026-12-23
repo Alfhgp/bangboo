@@ -14,6 +14,7 @@ import (
 
 	"github.com/alfhgp/bangboo/internal/bot"
 	"github.com/alfhgp/bangboo/internal/config"
+	"github.com/alfhgp/bangboo/internal/database"
 )
 
 func main() {
@@ -38,7 +39,17 @@ func run(logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	b, err := bot.New(cfg, logger)
+	db, err := database.Open(ctx, cfg.DatabasePath)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			logger.Error("close database", "err", err)
+		}
+	}()
+
+	b, err := bot.New(cfg, database.New(db), logger)
 	if err != nil {
 		return err
 	}

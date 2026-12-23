@@ -9,6 +9,7 @@ import (
 
 	"github.com/alfhgp/bangboo/internal/commands"
 	"github.com/alfhgp/bangboo/internal/config"
+	"github.com/alfhgp/bangboo/internal/database"
 )
 
 type Bot struct {
@@ -18,7 +19,7 @@ type Bot struct {
 	logger   *slog.Logger
 }
 
-func New(cfg config.Config, logger *slog.Logger) (*Bot, error) {
+func New(cfg config.Config, queries *database.Queries, logger *slog.Logger) (*Bot, error) {
 	session, err := discordgo.New("Bot " + cfg.Token)
 	if err != nil {
 		return nil, fmt.Errorf("bot: create session: %w", err)
@@ -33,7 +34,7 @@ func New(cfg config.Config, logger *slog.Logger) (*Bot, error) {
 		logger:   logger,
 	}
 
-	for _, cmd := range commands.All() {
+	for _, cmd := range commands.All(queries) {
 		b.commands[cmd.Definition.Name] = cmd
 	}
 

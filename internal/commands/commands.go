@@ -1,6 +1,10 @@
 package commands
 
-import "github.com/bwmarrin/discordgo"
+import (
+	"github.com/bwmarrin/discordgo"
+
+	"github.com/alfhgp/bangboo/internal/database"
+)
 
 type Run func(s *discordgo.Session, i *discordgo.InteractionCreate) error
 
@@ -9,7 +13,7 @@ type Command struct {
 	Run        Run
 }
 
-func All() []Command {
+func All(queries *database.Queries) []Command {
 	return []Command{
 		ping(),
 	}
