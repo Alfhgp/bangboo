@@ -3,6 +3,7 @@ package commands
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 
@@ -11,7 +12,7 @@ import (
 
 const animalsPerRow = 5
 
-func raceCommand() Command {
+func raceCommand(races *race.Tracker) Command {
 	minRunners := float64(race.MinRunners)
 	minDistance := float64(1)
 
@@ -49,15 +50,44 @@ func raceCommand() Command {
 				}
 			}
 
-			r := race.New(i.Member.User.ID, maxRunners, goal)
+			r := race.New(race.Options{
+				ChannelID:  i.ChannelID,
+				HostID:     i.Member.User.ID,
+				MaxRunners: maxRunners,
+				Goal:       goal,
+			})
 
-			return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			if err := races.Add(r); err != nil {
+				return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+					Type: discordgo.InteractionResponseChannelMessageWithSource,
+					Data: &discordgo.InteractionResponseData{
+						Flags:   discordgo.MessageFlagsEphemeral,
+						Content: "Já existe uma corrida neste canal, espere ela acabar para começar outra.",
+					},
+				})
+			}
+			defer races.Remove(r.ChannelID)
+
+			err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 				Type: discordgo.InteractionResponseChannelMessageWithSource,
 				Data: &discordgo.InteractionResponseData{
 					Embeds:     []*discordgo.MessageEmbed{raceLobbyEmbed(r, i.Member)},
 					Components: raceLobbyComponents(r),
 				},
 			})
+			if err != nil {
+				return err
+			}
+
+			time.Sleep(time.Until(r.StartsAt))
+
+			if err := s.InteractionResponseDelete(i.Interaction); err != nil {
+				return fmt.Errorf("delete lobby: %w", err)
+			}
+
+			_, err = s.ChannelMessageSend(i.ChannelID, "Quantidade de corredores insuficiente. Corrida cancelada.")
+
+			return err
 		},
 	}
 }
@@ -65,7 +95,7 @@ func raceCommand() Command {
 func raceLobbyEmbed(r *race.Race, host *discordgo.Member) *discordgo.MessageEmbed {
 	return &discordgo.MessageEmbed{
 		Title:       fmt.Sprintf("Corredores - 0/%d", r.MaxRunners),
-		Description: "Ninguém escolheu um animal ainda.",
+		Description: fmt.Sprintf("Ninguém escolheu um animal ainda.\n\n-# Começa <t:%d:R>.", r.StartsAt.Unix()),
 		Color:       0xFF6B00,
 		Footer: &discordgo.MessageEmbedFooter{
 			Text:    fmt.Sprintf("Iniciada por %s. Distância: %d", host.DisplayName(), r.Goal),

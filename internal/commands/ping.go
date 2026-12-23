@@ -6,7 +6,7 @@ import (
 	"github.com/bwmarrin/discordgo"
 )
 
-func ping() Command {
+func pingCommand() Command {
 	return Command{
 		Definition: &discordgo.ApplicationCommand{
 			Name:        "ping",

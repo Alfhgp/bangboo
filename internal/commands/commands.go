@@ -4,6 +4,7 @@ import (
 	"github.com/bwmarrin/discordgo"
 
 	"github.com/alfhgp/bangboo/internal/database"
+	"github.com/alfhgp/bangboo/internal/games/race"
 )
 
 type Run func(s *discordgo.Session, i *discordgo.InteractionCreate) error
@@ -15,7 +16,7 @@ type Command struct {
 
 func All(queries *database.Queries) []Command {
 	return []Command{
-		ping(),
-		raceCommand(),
+		pingCommand(),
+		raceCommand(race.NewTracker()),
 	}
 }
