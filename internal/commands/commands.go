@@ -16,5 +16,6 @@ type Command struct {
 func All(queries *database.Queries) []Command {
 	return []Command{
 		ping(),
+		raceCommand(),
 	}
 }
