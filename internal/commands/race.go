@@ -54,7 +54,7 @@ func raceCommand() Command {
 			return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 				Type: discordgo.InteractionResponseChannelMessageWithSource,
 				Data: &discordgo.InteractionResponseData{
-					Embeds:     []*discordgo.MessageEmbed{raceLobbyEmbed(r)},
+					Embeds:     []*discordgo.MessageEmbed{raceLobbyEmbed(r, i.Member)},
 					Components: raceLobbyComponents(r),
 				},
 			})
@@ -62,14 +62,14 @@ func raceCommand() Command {
 	}
 }
 
-func raceLobbyEmbed(r *race.Race) *discordgo.MessageEmbed {
+func raceLobbyEmbed(r *race.Race, host *discordgo.Member) *discordgo.MessageEmbed {
 	return &discordgo.MessageEmbed{
 		Title:       fmt.Sprintf("Corredores - 0/%d", r.MaxRunners),
 		Description: "Ninguém escolheu um animal ainda.",
 		Color:       0xFF6B00,
-		Fields: []*discordgo.MessageEmbedField{
-			{Name: "Distância", Value: fmt.Sprint(r.Goal), Inline: true},
-			{Name: "Criada por", Value: "<@" + r.HostID + ">", Inline: true},
+		Footer: &discordgo.MessageEmbedFooter{
+			Text:    fmt.Sprintf("Iniciada por %s. Distância: %d", host.DisplayName(), r.Goal),
+			IconURL: host.User.AvatarURL(""),
 		},
 	}
 }
