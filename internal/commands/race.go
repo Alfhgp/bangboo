@@ -6,13 +6,18 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/bwmarrin/discordgo"
 
 	"github.com/alfhgp/bangboo/internal/games/race"
 )
 
-const animalsPerRow = 5
+const (
+	animalsPerRow    = 5
+	maxMessageLength = 2000
+)
 
 func raceCommand(races *race.Tracker) Command {
 	minRunners := float64(race.MinRunners)
@@ -105,8 +110,25 @@ func raceCommand(races *race.Tracker) Command {
 				Embeds:     &[]*discordgo.MessageEmbed{raceLobbyEmbed(r, runners, footer)},
 				Components: &components,
 			})
+			if err != nil {
+				return fmt.Errorf("lock lobby: %w", err)
+			}
 
-			return err
+			track, err := s.ChannelMessageSend(i.ChannelID, raceTrackContent(r.Ranking()))
+			if err != nil {
+				return fmt.Errorf("send track: %w", err)
+			}
+
+			for !r.Finished() {
+				time.Sleep(race.TickInterval)
+				r.Advance()
+
+				if _, err := s.ChannelMessageEdit(i.ChannelID, track.ID, raceTrackContent(r.Ranking())); err != nil {
+					return fmt.Errorf("update track: %w", err)
+				}
+			}
+
+			return nil
 		},
 		Component: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
 			r, ok := races.Find(i.ChannelID)
@@ -184,6 +206,22 @@ func raceLobbyEmbed(r *race.Race, runners []race.Runner, footer *discordgo.Messa
 		Color:       0xFF6B00,
 		Footer:      footer,
 	}
+}
+
+func raceTrackContent(ranking []race.Runner) string {
+	var track strings.Builder
+
+	for _, runner := range ranking {
+		line := fmt.Sprintf("%.2f %s%s\n", float64(runner.Progress)/10, strings.Repeat(".", runner.Progress), runner.Animal)
+
+		if utf8.RuneCountInString(track.String()+line) > maxMessageLength {
+			break
+		}
+
+		track.WriteString(line)
+	}
+
+	return track.String()
 }
 
 func raceLobbyFooter(host *discordgo.Member, goal int) *discordgo.MessageEmbedFooter {

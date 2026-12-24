@@ -1,7 +1,9 @@
 package race
 
 import (
+	"cmp"
 	"errors"
+	"math/rand/v2"
 	"slices"
 	"sync"
 	"time"
@@ -12,7 +14,10 @@ const (
 	MaxRunners    = 20
 	MaxDistance   = 10
 	LobbyDuration = time.Minute
+	TickInterval  = 2 * time.Second
 )
+
+var stepsInTenths = []int{1, 4, 3, 2, 1, 1, 1, 5, 1}
 
 var (
 	ErrLocked           = errors.New("race: lobby is locked")
@@ -40,6 +45,7 @@ type Runner struct {
 	UserID   string
 	Username string
 	Animal   string
+	Progress int
 }
 
 type Race struct {
@@ -150,6 +156,34 @@ func (r *Race) Wait() Outcome {
 
 		return <-r.outcome
 	}
+}
+
+func (r *Race) Advance() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for i := range r.runners {
+		r.runners[i].Progress += stepsInTenths[rand.IntN(len(stepsInTenths))]
+	}
+}
+
+func (r *Race) Ranking() []Runner {
+	ranking := r.Runners()
+
+	slices.SortStableFunc(ranking, func(a, b Runner) int {
+		return cmp.Compare(b.Progress, a.Progress)
+	})
+
+	return ranking
+}
+
+func (r *Race) Finished() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return slices.ContainsFunc(r.runners, func(runner Runner) bool {
+		return runner.Progress >= r.Goal*10
+	})
 }
 
 func (r *Race) Locked() bool {
