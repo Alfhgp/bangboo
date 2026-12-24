@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/bwmarrin/discordgo"
 
@@ -71,10 +70,12 @@ func raceCommand(races *race.Tracker) Command {
 			}
 			defer races.Remove(r.ChannelID)
 
+			footer := raceLobbyFooter(i.Member, r.Goal)
+
 			err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 				Type: discordgo.InteractionResponseChannelMessageWithSource,
 				Data: &discordgo.InteractionResponseData{
-					Embeds:     []*discordgo.MessageEmbed{raceLobbyEmbed(r, nil, raceLobbyFooter(i.Member, r.Goal))},
+					Embeds:     []*discordgo.MessageEmbed{raceLobbyEmbed(r, nil, footer)},
 					Components: raceLobbyComponents(r, nil),
 				},
 			})
@@ -82,13 +83,28 @@ func raceCommand(races *race.Tracker) Command {
 				return err
 			}
 
-			time.Sleep(time.Until(r.StartsAt))
+			outcome := r.Wait()
+			runners := r.Runners()
 
-			if err := s.InteractionResponseDelete(i.Interaction); err != nil {
-				return fmt.Errorf("delete lobby: %w", err)
+			if outcome == race.Cancelled || len(runners) < race.MinRunners {
+				if err := s.InteractionResponseDelete(i.Interaction); err != nil {
+					return fmt.Errorf("delete lobby: %w", err)
+				}
+
+				if outcome == race.Cancelled {
+					return nil
+				}
+
+				_, err = s.ChannelMessageSend(i.ChannelID, "Quantidade de corredores insuficiente. Corrida cancelada.")
+				return err
 			}
 
-			_, err = s.ChannelMessageSend(i.ChannelID, "Quantidade de corredores insuficiente. Corrida cancelada.")
+			components := raceLobbyComponents(r, runners)
+
+			_, err = s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
+				Embeds:     &[]*discordgo.MessageEmbed{raceLobbyEmbed(r, runners, footer)},
+				Components: &components,
+			})
 
 			return err
 		},
@@ -98,7 +114,20 @@ func raceCommand(races *race.Tracker) Command {
 			_, id, _ := strings.Cut(i.MessageComponentData().CustomID, ":")
 			action, arg, _ := strings.Cut(id, ":")
 
-			if !ok || action != "join" {
+			if !ok {
+				return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+					Type: discordgo.InteractionResponseDeferredMessageUpdate,
+				})
+			}
+
+			switch action {
+			case "start":
+				_ = r.Start(i.Member.User.ID)
+				return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+					Type: discordgo.InteractionResponseDeferredMessageUpdate,
+				})
+			case "cancel":
+				_ = r.Cancel(i.Member.User.ID)
 				return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 					Type: discordgo.InteractionResponseDeferredMessageUpdate,
 				})
@@ -110,7 +139,7 @@ func raceCommand(races *race.Tracker) Command {
 			}
 
 			err = r.Join(i.Member.User.ID, i.Member.User.Username, position)
-			if err != nil && !errors.Is(err, race.ErrAnimalTaken) && !errors.Is(err, race.ErrFull) {
+			if err != nil && !errors.Is(err, race.ErrAnimalTaken) && !errors.Is(err, race.ErrLocked) {
 				return err
 			}
 
@@ -144,9 +173,14 @@ func raceLobbyEmbed(r *race.Race, runners []race.Runner, footer *discordgo.Messa
 		list = strings.Join(lines, "\n")
 	}
 
+	status := fmt.Sprintf("Começa <t:%d:R>.", r.StartsAt.Unix())
+	if r.Locked() {
+		status = "A corrida começou!"
+	}
+
 	return &discordgo.MessageEmbed{
 		Title:       fmt.Sprintf("Corredores: %d/%d", len(runners), r.MaxRunners),
-		Description: fmt.Sprintf("%s\n\n-# Começa <t:%d:R>.", list, r.StartsAt.Unix()),
+		Description: fmt.Sprintf("%s\n\n-# %s", list, status),
 		Color:       0xFF6B00,
 		Footer:      footer,
 	}
@@ -160,12 +194,15 @@ func raceLobbyFooter(host *discordgo.Member, goal int) *discordgo.MessageEmbedFo
 }
 
 func raceLobbyComponents(r *race.Race, runners []race.Runner) []discordgo.MessageComponent {
+	if r.Locked() {
+		return []discordgo.MessageComponent{}
+	}
+
 	taken := make(map[string]bool, len(runners))
 	for _, runner := range runners {
 		taken[runner.Animal] = true
 	}
 
-	full := len(runners) >= r.MaxRunners
 	hasEnoughRunners := len(runners) >= race.MinRunners
 
 	startLabel := "Iniciar"
@@ -187,7 +224,7 @@ func raceLobbyComponents(r *race.Race, runners []race.Runner) []discordgo.Messag
 				CustomID: fmt.Sprintf("corrida:join:%d", position),
 				Emoji:    &discordgo.ComponentEmoji{Name: animal},
 				Style:    discordgo.SecondaryButton,
-				Disabled: taken[animal] || full,
+				Disabled: taken[animal],
 			})
 		}
 

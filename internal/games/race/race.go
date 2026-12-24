@@ -15,9 +15,18 @@ const (
 )
 
 var (
-	ErrFull          = errors.New("race: lobby is full")
-	ErrInvalidAnimal = errors.New("race: invalid animal")
-	ErrAnimalTaken   = errors.New("race: animal already taken")
+	ErrLocked           = errors.New("race: lobby is locked")
+	ErrNotHost          = errors.New("race: only the host can do this")
+	ErrNotEnoughRunners = errors.New("race: not enough runners")
+	ErrInvalidAnimal    = errors.New("race: invalid animal")
+	ErrAnimalTaken      = errors.New("race: animal already taken")
+)
+
+type Outcome int
+
+const (
+	Started Outcome = iota
+	Cancelled
 )
 
 type Options struct {
@@ -43,6 +52,8 @@ type Race struct {
 
 	mu      sync.Mutex
 	runners []Runner
+	locked  bool
+	outcome chan Outcome
 }
 
 func New(opts Options) *Race {
@@ -53,12 +64,17 @@ func New(opts Options) *Race {
 		Goal:       opts.Goal,
 		Animals:    pickAnimals(),
 		StartsAt:   time.Now().Add(LobbyDuration),
+		outcome:    make(chan Outcome, 1),
 	}
 }
 
 func (r *Race) Join(userID, username string, position int) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
+	if r.locked {
+		return ErrLocked
+	}
 
 	if position < 0 || position >= len(r.Animals) {
 		return ErrInvalidAnimal
@@ -84,13 +100,72 @@ func (r *Race) Join(userID, username string, position int) error {
 		return nil
 	}
 
-	if len(r.runners) >= r.MaxRunners {
-		return ErrFull
-	}
-
 	r.runners = append(r.runners, runner)
 
+	if len(r.runners) >= r.MaxRunners {
+		r.settle(Started)
+	}
+
 	return nil
+}
+
+func (r *Race) Start(userID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if userID != r.HostID {
+		return ErrNotHost
+	}
+
+	if len(r.runners) < MinRunners {
+		return ErrNotEnoughRunners
+	}
+
+	r.settle(Started)
+
+	return nil
+}
+
+func (r *Race) Cancel(userID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if userID != r.HostID {
+		return ErrNotHost
+	}
+
+	r.settle(Cancelled)
+
+	return nil
+}
+
+func (r *Race) Wait() Outcome {
+	select {
+	case outcome := <-r.outcome:
+		return outcome
+	case <-time.After(time.Until(r.StartsAt)):
+		r.mu.Lock()
+		r.settle(Started)
+		r.mu.Unlock()
+
+		return <-r.outcome
+	}
+}
+
+func (r *Race) Locked() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.locked
+}
+
+func (r *Race) settle(outcome Outcome) {
+	if r.locked {
+		return
+	}
+
+	r.locked = true
+	r.outcome <- outcome
 }
 
 func (r *Race) Runners() []Runner {
