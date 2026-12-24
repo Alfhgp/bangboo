@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -17,16 +18,16 @@ import (
 	"github.com/alfhgp/bangboo/internal/discord"
 	"github.com/alfhgp/bangboo/internal/discord/reply"
 	"github.com/alfhgp/bangboo/internal/games/race"
+	"github.com/alfhgp/bangboo/internal/podium"
 )
 
 const (
 	animalsPerRow        = 5
 	maxMessageLength     = 2000
 	messagesBeforeResend = 7
-	racePermissions      = discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionEmbedLinks
+	racePermissions      = discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionEmbedLinks | discordgo.PermissionAttachFiles
+	podiumTimeout        = 15 * time.Second
 )
-
-var medals = []string{"🥇", "🥈", "🥉"}
 
 func raceCommand(races *race.Tracker, db *sql.DB) Command {
 	minRunners := float64(race.MinRunners)
@@ -56,7 +57,7 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 		},
 		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
 			if i.AppPermissions&racePermissions != racePermissions {
-				return reply.Private(s, i, "Preciso das permissões de ver o canal, enviar mensagens e inserir links aqui para começar uma corrida.")
+				return reply.Private(s, i, "Preciso das permissões de ver o canal, enviar mensagens, inserir links e anexar arquivos aqui para começar uma corrida.")
 			}
 
 			maxRunners, goal := race.MaxRunners, race.MaxDistance
@@ -168,11 +169,38 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 
 			ranking := r.Ranking()
 
-			if _, err := s.ChannelMessageSendEmbed(i.ChannelID, raceResultEmbed(ranking)); err != nil {
+			if err := saveRace(context.Background(), db, r, ranking); err != nil {
+				return err
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), podiumTimeout)
+			defer cancel()
+
+			podiumImage, err := racePodium(ctx, s, i.GuildID, ranking)
+			if err != nil {
+				return err
+			}
+
+			_, err = s.ChannelMessageSendComplex(i.ChannelID, &discordgo.MessageSend{
+				Embeds: []*discordgo.MessageEmbed{
+					{
+						Image: &discordgo.MessageEmbedImage{URL: "attachment://podium.png"},
+						Color: 0xFF6B00,
+					},
+				},
+				Files: []*discordgo.File{
+					{
+						Name:        "podium.png",
+						ContentType: "image/png",
+						Reader:      bytes.NewReader(podiumImage),
+					},
+				},
+			})
+			if err != nil {
 				return fmt.Errorf("send result: %w", err)
 			}
 
-			return saveRace(context.Background(), db, r, ranking)
+			return nil
 		},
 		Component: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
 			r, ok := races.Find(i.ChannelID)
@@ -273,26 +301,29 @@ func raceTrackContent(ranking []race.Runner) string {
 	return track.String()
 }
 
-func raceResultEmbed(ranking []race.Runner) *discordgo.MessageEmbed {
-	winner := ranking[0]
+func racePodium(ctx context.Context, s *discordgo.Session, guildID string, ranking []race.Runner) ([]byte, error) {
+	top := ranking[:min(len(ranking), race.PodiumSize)]
+	places := make([]podium.Place, 0, len(top))
 
-	lines := make([]string, 0, len(ranking))
-	for i, runner := range ranking {
-		position := fmt.Sprintf("`%dº`", i+1)
-		if i < len(medals) {
-			position = medals[i]
+	for _, runner := range top {
+		member, err := s.GuildMember(guildID, runner.UserID, discordgo.WithContext(ctx))
+		if err != nil {
+			return nil, fmt.Errorf("fetch podium member: %w", err)
 		}
 
-		lines = append(lines, fmt.Sprintf("%s %s <@%s>", position, runner.Animal, runner.UserID))
+		avatar, err := discord.FetchAvatar(ctx, s, member, "256")
+		if err != nil {
+			return nil, err
+		}
+
+		places = append(places, podium.Place{
+			Name:   member.DisplayName(),
+			Score:  fmt.Sprintf("%.2f", float64(runner.Progress)/10),
+			Avatar: avatar,
+		})
 	}
 
-	return &discordgo.MessageEmbed{
-		Description: fmt.Sprintf(
-			"## %s <@%s> venceu a corrida!\n\n%s\n\n-# %d jogadores correram nesta partida.",
-			winner.Animal, winner.UserID, strings.Join(lines, "\n"), len(ranking),
-		),
-		Color: 0x57F287,
-	}
+	return podium.Render(places)
 }
 
 func saveRace(ctx context.Context, db *sql.DB, r *race.Race, ranking []race.Runner) error {
