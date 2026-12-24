@@ -1,8 +1,11 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
@@ -71,8 +74,8 @@ func raceCommand(races *race.Tracker) Command {
 			err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 				Type: discordgo.InteractionResponseChannelMessageWithSource,
 				Data: &discordgo.InteractionResponseData{
-					Embeds:     []*discordgo.MessageEmbed{raceLobbyEmbed(r, i.Member)},
-					Components: raceLobbyComponents(r),
+					Embeds:     []*discordgo.MessageEmbed{raceLobbyEmbed(r, nil, raceLobbyFooter(i.Member, r.Goal))},
+					Components: raceLobbyComponents(r, nil),
 				},
 			})
 			if err != nil {
@@ -89,22 +92,87 @@ func raceCommand(races *race.Tracker) Command {
 
 			return err
 		},
-	}
-}
+		Component: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
+			r, ok := races.Find(i.ChannelID)
 
-func raceLobbyEmbed(r *race.Race, host *discordgo.Member) *discordgo.MessageEmbed {
-	return &discordgo.MessageEmbed{
-		Title:       fmt.Sprintf("Corredores - 0/%d", r.MaxRunners),
-		Description: fmt.Sprintf("Ninguém escolheu um animal ainda.\n\n-# Começa <t:%d:R>.", r.StartsAt.Unix()),
-		Color:       0xFF6B00,
-		Footer: &discordgo.MessageEmbedFooter{
-			Text:    fmt.Sprintf("Iniciada por %s. Distância: %d", host.DisplayName(), r.Goal),
-			IconURL: host.User.AvatarURL(""),
+			_, id, _ := strings.Cut(i.MessageComponentData().CustomID, ":")
+			action, arg, _ := strings.Cut(id, ":")
+
+			if !ok || action != "join" {
+				return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+					Type: discordgo.InteractionResponseDeferredMessageUpdate,
+				})
+			}
+
+			position, err := strconv.Atoi(arg)
+			if err != nil {
+				return fmt.Errorf("parse animal position %q: %w", arg, err)
+			}
+
+			err = r.Join(i.Member.User.ID, i.Member.User.Username, position)
+			if err != nil && !errors.Is(err, race.ErrAnimalTaken) && !errors.Is(err, race.ErrFull) {
+				return err
+			}
+
+			var footer *discordgo.MessageEmbedFooter
+			if len(i.Message.Embeds) > 0 {
+				footer = i.Message.Embeds[0].Footer
+			}
+
+			runners := r.Runners()
+
+			return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+				Type: discordgo.InteractionResponseUpdateMessage,
+				Data: &discordgo.InteractionResponseData{
+					Embeds:     []*discordgo.MessageEmbed{raceLobbyEmbed(r, runners, footer)},
+					Components: raceLobbyComponents(r, runners),
+				},
+			})
 		},
 	}
 }
 
-func raceLobbyComponents(r *race.Race) []discordgo.MessageComponent {
+func raceLobbyEmbed(r *race.Race, runners []race.Runner, footer *discordgo.MessageEmbedFooter) *discordgo.MessageEmbed {
+	list := "Ninguém escolheu um animal ainda."
+
+	if len(runners) > 0 {
+		lines := make([]string, 0, len(runners))
+		for _, runner := range runners {
+			lines = append(lines, fmt.Sprintf("%s <@%s>", runner.Animal, runner.UserID))
+		}
+
+		list = strings.Join(lines, "\n")
+	}
+
+	return &discordgo.MessageEmbed{
+		Title:       fmt.Sprintf("Corredores: %d/%d", len(runners), r.MaxRunners),
+		Description: fmt.Sprintf("%s\n\n-# Começa <t:%d:R>.", list, r.StartsAt.Unix()),
+		Color:       0xFF6B00,
+		Footer:      footer,
+	}
+}
+
+func raceLobbyFooter(host *discordgo.Member, goal int) *discordgo.MessageEmbedFooter {
+	return &discordgo.MessageEmbedFooter{
+		Text:    fmt.Sprintf("Iniciada por %s. Distância: %d", host.DisplayName(), goal),
+		IconURL: host.User.AvatarURL(""),
+	}
+}
+
+func raceLobbyComponents(r *race.Race, runners []race.Runner) []discordgo.MessageComponent {
+	taken := make(map[string]bool, len(runners))
+	for _, runner := range runners {
+		taken[runner.Animal] = true
+	}
+
+	full := len(runners) >= r.MaxRunners
+	hasEnoughRunners := len(runners) >= race.MinRunners
+
+	startLabel := "Iniciar"
+	if !hasEnoughRunners {
+		startLabel = fmt.Sprintf("Iniciar %d/%d", len(runners), race.MinRunners)
+	}
+
 	rows := make([]discordgo.MessageComponent, 0, len(r.Animals)/animalsPerRow+1)
 
 	for row := range slices.Chunk(r.Animals, animalsPerRow) {
@@ -113,10 +181,13 @@ func raceLobbyComponents(r *race.Race) []discordgo.MessageComponent {
 		for _, animal := range row {
 			position := len(rows)*animalsPerRow + len(buttons)
 
+			// fmt.Printf("corrida:join:%d\n", position)
+
 			buttons = append(buttons, discordgo.Button{
-				CustomID: fmt.Sprintf("race:join:%d", position),
+				CustomID: fmt.Sprintf("corrida:join:%d", position),
 				Emoji:    &discordgo.ComponentEmoji{Name: animal},
 				Style:    discordgo.SecondaryButton,
+				Disabled: taken[animal] || full,
 			})
 		}
 
@@ -126,13 +197,13 @@ func raceLobbyComponents(r *race.Race) []discordgo.MessageComponent {
 	rows = append(rows, discordgo.ActionsRow{
 		Components: []discordgo.MessageComponent{
 			discordgo.Button{
-				CustomID: "race:start",
-				Label:    fmt.Sprintf("Iniciar 0/%d", race.MinRunners),
+				CustomID: "corrida:start",
+				Label:    startLabel,
 				Style:    discordgo.SuccessButton,
-				Disabled: true,
+				Disabled: !hasEnoughRunners,
 			},
 			discordgo.Button{
-				CustomID: "race:cancel",
+				CustomID: "corrida:cancel",
 				Label:    "Cancelar",
 				Style:    discordgo.DangerButton,
 			},

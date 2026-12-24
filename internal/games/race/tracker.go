@@ -35,3 +35,12 @@ func (t *Tracker) Remove(channelID string) {
 
 	delete(t.races, channelID)
 }
+
+func (t *Tracker) Find(channelID string) (*Race, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	race, ok := t.races[channelID]
+
+	return race, ok
+}

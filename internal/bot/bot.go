@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/bwmarrin/discordgo"
 
@@ -86,11 +87,16 @@ func (b *Bot) onReady(s *discordgo.Session, r *discordgo.Ready) {
 }
 
 func (b *Bot) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
-	if i.Type != discordgo.InteractionApplicationCommand {
+	var name string
+
+	switch i.Type {
+	case discordgo.InteractionApplicationCommand:
+		name = i.ApplicationCommandData().Name
+	case discordgo.InteractionMessageComponent:
+		name, _, _ = strings.Cut(i.MessageComponentData().CustomID, ":")
+	default:
 		return
 	}
-
-	name := i.ApplicationCommandData().Name
 
 	cmd, ok := b.commands[name]
 	if !ok {
@@ -98,7 +104,17 @@ func (b *Bot) onInteractionCreate(s *discordgo.Session, i *discordgo.Interaction
 		return
 	}
 
-	if err := cmd.Run(s, i); err != nil {
+	run := cmd.Run
+	if i.Type == discordgo.InteractionMessageComponent {
+		run = cmd.Component
+	}
+
+	if run == nil {
+		b.logger.Warn("command has no component handler", "name", name)
+		return
+	}
+
+	if err := run(s, i); err != nil {
 		b.logger.Error("command failed", "name", name, "err", err)
 	}
 }

@@ -12,6 +12,7 @@ type Run func(s *discordgo.Session, i *discordgo.InteractionCreate) error
 type Command struct {
 	Definition *discordgo.ApplicationCommand
 	Run        Run
+	Component  Run
 }
 
 func All(queries *database.Queries) []Command {
