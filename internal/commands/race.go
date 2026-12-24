@@ -14,6 +14,8 @@ import (
 	"github.com/bwmarrin/discordgo"
 
 	"github.com/alfhgp/bangboo/internal/database"
+	"github.com/alfhgp/bangboo/internal/discord"
+	"github.com/alfhgp/bangboo/internal/discord/reply"
 	"github.com/alfhgp/bangboo/internal/games/race"
 )
 
@@ -54,13 +56,7 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 		},
 		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
 			if i.AppPermissions&racePermissions != racePermissions {
-				return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-					Type: discordgo.InteractionResponseChannelMessageWithSource,
-					Data: &discordgo.InteractionResponseData{
-						Flags:   discordgo.MessageFlagsEphemeral,
-						Content: "Preciso das permissões de ver o canal, enviar mensagens e inserir links aqui para começar uma corrida.",
-					},
-				})
+				return reply.Private(s, i, "Preciso das permissões de ver o canal, enviar mensagens e inserir links aqui para começar uma corrida.")
 			}
 
 			maxRunners, goal := race.MaxRunners, race.MaxDistance
@@ -83,13 +79,7 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 			})
 
 			if err := races.Add(r); err != nil {
-				return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-					Type: discordgo.InteractionResponseChannelMessageWithSource,
-					Data: &discordgo.InteractionResponseData{
-						Flags:   discordgo.MessageFlagsEphemeral,
-						Content: "Já existe uma corrida neste canal, espere ela acabar para começar outra.",
-					},
-				})
+				return reply.Private(s, i, "Já existe uma corrida neste canal, espere ela acabar para começar outra.")
 			}
 			defer races.Remove(r.ChannelID)
 
@@ -110,7 +100,7 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 			runners := r.Runners()
 
 			if outcome == race.Cancelled || len(runners) < race.MinRunners {
-				if err := s.InteractionResponseDelete(i.Interaction); err != nil && !isUnknownMessage(err) {
+				if err := s.InteractionResponseDelete(i.Interaction); err != nil && !discord.IsUnknownMessage(err) {
 					return fmt.Errorf("delete lobby: %w", err)
 				}
 
@@ -128,7 +118,7 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 				Embeds:     &[]*discordgo.MessageEmbed{raceLobbyEmbed(r, runners, footer)},
 				Components: &components,
 			})
-			if err != nil && !isUnknownMessage(err) {
+			if err != nil && !discord.IsUnknownMessage(err) {
 				return fmt.Errorf("lock lobby: %w", err)
 			}
 
@@ -151,13 +141,13 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 						continue
 					}
 
-					if !isUnknownMessage(err) {
+					if !discord.IsUnknownMessage(err) {
 						return fmt.Errorf("update track: %w", err)
 					}
 				} else {
 					r.ResetMessages()
 
-					if err := s.ChannelMessageDelete(i.ChannelID, track.ID); err != nil && !isUnknownMessage(err) {
+					if err := s.ChannelMessageDelete(i.ChannelID, track.ID); err != nil && !discord.IsUnknownMessage(err) {
 						return fmt.Errorf("delete track: %w", err)
 					}
 				}
@@ -168,11 +158,11 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 				}
 			}
 
-			if err := s.ChannelMessageDelete(i.ChannelID, track.ID); err != nil && !isUnknownMessage(err) {
+			if err := s.ChannelMessageDelete(i.ChannelID, track.ID); err != nil && !discord.IsUnknownMessage(err) {
 				return fmt.Errorf("delete track: %w", err)
 			}
 
-			if err := s.InteractionResponseDelete(i.Interaction); err != nil && !isUnknownMessage(err) {
+			if err := s.InteractionResponseDelete(i.Interaction); err != nil && !discord.IsUnknownMessage(err) {
 				return fmt.Errorf("delete lobby: %w", err)
 			}
 
@@ -193,22 +183,16 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 			lobby := i.Message.InteractionMetadata
 
 			if !ok || lobby == nil || lobby.ID != r.ID {
-				return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-					Type: discordgo.InteractionResponseDeferredMessageUpdate,
-				})
+				return reply.Ack(s, i)
 			}
 
 			switch action {
 			case "start":
 				_ = r.Start(i.Member.User.ID)
-				return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-					Type: discordgo.InteractionResponseDeferredMessageUpdate,
-				})
+				return reply.Ack(s, i)
 			case "cancel":
 				_ = r.Cancel(i.Member.User.ID)
-				return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-					Type: discordgo.InteractionResponseDeferredMessageUpdate,
-				})
+				return reply.Ack(s, i)
 			}
 
 			position, err := strconv.Atoi(arg)
@@ -309,11 +293,6 @@ func raceResultEmbed(ranking []race.Runner) *discordgo.MessageEmbed {
 		),
 		Color: 0x57F287,
 	}
-}
-
-func isUnknownMessage(err error) bool {
-	var restErr *discordgo.RESTError
-	return errors.As(err, &restErr) && restErr.Message != nil && restErr.Message.Code == discordgo.ErrCodeUnknownMessage
 }
 
 func saveRace(ctx context.Context, db *sql.DB, r *race.Race, ranking []race.Runner) error {

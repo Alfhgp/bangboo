@@ -4,6 +4,8 @@ import (
 	"fmt"
 
 	"github.com/bwmarrin/discordgo"
+
+	"github.com/alfhgp/bangboo/internal/discord/reply"
 )
 
 func pingCommand() Command {
@@ -13,13 +15,7 @@ func pingCommand() Command {
 			Description: "Checa se estou bem.",
 		},
 		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
-			return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-				Type: discordgo.InteractionResponseChannelMessageWithSource,
-				Data: &discordgo.InteractionResponseData{
-					Flags:   discordgo.MessageFlagsEphemeral,
-					Content: fmt.Sprintf("Pong! %dms", s.HeartbeatLatency().Milliseconds()),
-				},
-			})
+			return reply.Private(s, i, fmt.Sprintf("Pong! %dms", s.HeartbeatLatency().Milliseconds()))
 		},
 	}
 }
