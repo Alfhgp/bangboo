@@ -1,9 +1,10 @@
 package commands
 
 import (
+	"database/sql"
+
 	"github.com/bwmarrin/discordgo"
 
-	"github.com/alfhgp/bangboo/internal/database"
 	"github.com/alfhgp/bangboo/internal/games/race"
 )
 
@@ -16,9 +17,9 @@ type Command struct {
 	Message    func(s *discordgo.Session, m *discordgo.MessageCreate)
 }
 
-func All(queries *database.Queries) []Command {
+func All(db *sql.DB) []Command {
 	return []Command{
 		pingCommand(),
-		raceCommand(race.NewTracker()),
+		raceCommand(race.NewTracker(), db),
 	}
 }

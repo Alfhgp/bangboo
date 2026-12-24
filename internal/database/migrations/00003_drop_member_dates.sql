@@ -1,0 +1,7 @@
+-- +goose Up
+ALTER TABLE members DROP COLUMN created_at;
+ALTER TABLE members DROP COLUMN joined_at;
+
+-- +goose Down
+ALTER TABLE members ADD COLUMN joined_at TIMESTAMP NOT NULL DEFAULT '1970-01-01 00:00:00';
+ALTER TABLE members ADD COLUMN created_at TIMESTAMP NOT NULL DEFAULT '1970-01-01 00:00:00';

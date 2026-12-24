@@ -7,27 +7,7 @@ package database
 
 import (
 	"context"
-	"time"
 )
-
-const createMember = `-- name: CreateMember :one
-INSERT INTO members (id, joined_at)
-VALUES (?, ?)
-ON CONFLICT (id) DO UPDATE SET joined_at = excluded.joined_at
-RETURNING id, joined_at, created_at
-`
-
-type CreateMemberParams struct {
-	ID       string
-	JoinedAt time.Time
-}
-
-func (q *Queries) CreateMember(ctx context.Context, arg CreateMemberParams) (Member, error) {
-	row := q.db.QueryRowContext(ctx, createMember, arg.ID, arg.JoinedAt)
-	var i Member
-	err := row.Scan(&i.ID, &i.JoinedAt, &i.CreatedAt)
-	return i, err
-}
 
 const deleteMember = `-- name: DeleteMember :exec
 DELETE FROM members
@@ -40,13 +20,38 @@ func (q *Queries) DeleteMember(ctx context.Context, id string) error {
 }
 
 const getMember = `-- name: GetMember :one
-SELECT id, joined_at, created_at FROM members
+SELECT id, race_wins, race_podiums, race_matches FROM members
 WHERE id = ?
 `
 
 func (q *Queries) GetMember(ctx context.Context, id string) (Member, error) {
 	row := q.db.QueryRowContext(ctx, getMember, id)
 	var i Member
-	err := row.Scan(&i.ID, &i.JoinedAt, &i.CreatedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.RaceWins,
+		&i.RacePodiums,
+		&i.RaceMatches,
+	)
 	return i, err
+}
+
+const recordRaceResult = `-- name: RecordRaceResult :exec
+INSERT INTO members (id, race_wins, race_podiums, race_matches)
+VALUES (?1, ?2, ?3, 1)
+ON CONFLICT (id) DO UPDATE SET
+    race_wins = race_wins + excluded.race_wins,
+    race_podiums = race_podiums + excluded.race_podiums,
+    race_matches = race_matches + 1
+`
+
+type RecordRaceResultParams struct {
+	ID      string
+	Wins    int64
+	Podiums int64
+}
+
+func (q *Queries) RecordRaceResult(ctx context.Context, arg RecordRaceResultParams) error {
+	_, err := q.db.ExecContext(ctx, recordRaceResult, arg.ID, arg.Wins, arg.Podiums)
+	return err
 }

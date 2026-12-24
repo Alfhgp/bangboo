@@ -4,12 +4,9 @@
 
 package database
 
-import (
-	"time"
-)
-
 type Member struct {
-	ID        string
-	JoinedAt  time.Time
-	CreatedAt time.Time
+	ID          string
+	RaceWins    int64
+	RacePodiums int64
+	RaceMatches int64
 }

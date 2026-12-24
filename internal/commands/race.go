@@ -1,6 +1,8 @@
 package commands
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
+	"github.com/alfhgp/bangboo/internal/database"
 	"github.com/alfhgp/bangboo/internal/games/race"
 )
 
@@ -23,7 +26,7 @@ const (
 
 var medals = []string{"🥇", "🥈", "🥉"}
 
-func raceCommand(races *race.Tracker) Command {
+func raceCommand(races *race.Tracker, db *sql.DB) Command {
 	minRunners := float64(race.MinRunners)
 	minDistance := float64(1)
 
@@ -169,11 +172,13 @@ func raceCommand(races *race.Tracker) Command {
 				return fmt.Errorf("delete lobby: %w", err)
 			}
 
-			if _, err := s.ChannelMessageSendEmbed(i.ChannelID, raceResultEmbed(r.Ranking())); err != nil {
+			ranking := r.Ranking()
+
+			if _, err := s.ChannelMessageSendEmbed(i.ChannelID, raceResultEmbed(ranking)); err != nil {
 				return fmt.Errorf("send result: %w", err)
 			}
 
-			return nil
+			return saveRaceStats(context.Background(), db, ranking)
 		},
 		Component: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
 			r, ok := races.Find(i.ChannelID)
@@ -298,6 +303,45 @@ func raceResultEmbed(ranking []race.Runner) *discordgo.MessageEmbed {
 		),
 		Color: 0x57F287,
 	}
+}
+
+func saveRaceStats(ctx context.Context, db *sql.DB, ranking []race.Runner) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("save race stats: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	queries := database.New(tx)
+
+	for i, runner := range ranking {
+		var wins, podiums int64
+
+		if i == 0 {
+			wins = 1
+		}
+
+		if i < race.PodiumSize {
+			podiums = 1
+		}
+
+		err := queries.RecordRaceResult(ctx, database.RecordRaceResultParams{
+			ID:      runner.UserID,
+			Wins:    wins,
+			Podiums: podiums,
+		})
+		if err != nil {
+			return fmt.Errorf("save race stats: %w", err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("save race stats: %w", err)
+	}
+
+	return nil
 }
 
 func raceLobbyFooter(host *discordgo.Member, goal int) *discordgo.MessageEmbedFooter {

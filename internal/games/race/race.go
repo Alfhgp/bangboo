@@ -15,6 +15,7 @@ const (
 	MaxDistance   = 10
 	LobbyDuration = time.Minute
 	TickInterval  = 2 * time.Second
+	PodiumSize    = 3
 )
 
 var stepsInTenths = []int{1, 4, 3, 2, 1, 1, 1, 5, 1}

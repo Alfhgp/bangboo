@@ -49,7 +49,7 @@ func run(logger *slog.Logger) error {
 		}
 	}()
 
-	b, err := bot.New(cfg, database.New(db), logger)
+	b, err := bot.New(cfg, db, logger)
 	if err != nil {
 		return err
 	}
