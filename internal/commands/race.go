@@ -146,17 +146,20 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 				content := raceTrackContent(r.Ranking())
 
 				if r.Messages() < messagesBeforeResend {
-					if _, err := s.ChannelMessageEdit(i.ChannelID, track.ID, content); err != nil {
-						return fmt.Errorf("update track: %w", err)
+					_, err := s.ChannelMessageEdit(i.ChannelID, track.ID, content)
+					if err == nil {
+						continue
 					}
 
-					continue
-				}
+					if !isUnknownMessage(err) {
+						return fmt.Errorf("update track: %w", err)
+					}
+				} else {
+					r.ResetMessages()
 
-				r.ResetMessages()
-
-				if err := s.ChannelMessageDelete(i.ChannelID, track.ID); err != nil {
-					return fmt.Errorf("delete track: %w", err)
+					if err := s.ChannelMessageDelete(i.ChannelID, track.ID); err != nil && !isUnknownMessage(err) {
+						return fmt.Errorf("delete track: %w", err)
+					}
 				}
 
 				track, err = s.ChannelMessageSend(i.ChannelID, content)
@@ -165,7 +168,7 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 				}
 			}
 
-			if err := s.ChannelMessageDelete(i.ChannelID, track.ID); err != nil {
+			if err := s.ChannelMessageDelete(i.ChannelID, track.ID); err != nil && !isUnknownMessage(err) {
 				return fmt.Errorf("delete track: %w", err)
 			}
 
@@ -306,6 +309,11 @@ func raceResultEmbed(ranking []race.Runner) *discordgo.MessageEmbed {
 		),
 		Color: 0x57F287,
 	}
+}
+
+func isUnknownMessage(err error) bool {
+	var restErr *discordgo.RESTError
+	return errors.As(err, &restErr) && restErr.Message != nil && restErr.Message.Code == discordgo.ErrCodeUnknownMessage
 }
 
 func saveRace(ctx context.Context, db *sql.DB, r *race.Race, ranking []race.Runner) error {
