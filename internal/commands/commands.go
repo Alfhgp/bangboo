@@ -13,6 +13,7 @@ type Command struct {
 	Definition *discordgo.ApplicationCommand
 	Run        Run
 	Component  Run
+	Message    func(s *discordgo.Session, m *discordgo.MessageCreate)
 }
 
 func All(queries *database.Queries) []Command {

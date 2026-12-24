@@ -15,8 +15,10 @@ import (
 )
 
 const (
-	animalsPerRow    = 5
-	maxMessageLength = 2000
+	animalsPerRow        = 5
+	maxMessageLength     = 2000
+	messagesBeforeResend = 7
+	racePermissions      = discordgo.PermissionViewChannel | discordgo.PermissionSendMessages
 )
 
 func raceCommand(races *race.Tracker) Command {
@@ -46,6 +48,16 @@ func raceCommand(races *race.Tracker) Command {
 			},
 		},
 		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
+			if i.AppPermissions&racePermissions != racePermissions {
+				return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+					Type: discordgo.InteractionResponseChannelMessageWithSource,
+					Data: &discordgo.InteractionResponseData{
+						Flags:   discordgo.MessageFlagsEphemeral,
+						Content: "Preciso das permissões de ver o canal e enviar mensagens aqui para começar uma corrida.",
+					},
+				})
+			}
+
 			maxRunners, goal := race.MaxRunners, race.MaxDistance
 
 			for _, opt := range i.ApplicationCommandData().Options {
@@ -114,6 +126,8 @@ func raceCommand(races *race.Tracker) Command {
 				return fmt.Errorf("lock lobby: %w", err)
 			}
 
+			r.ResetMessages()
+
 			track, err := s.ChannelMessageSend(i.ChannelID, raceTrackContent(r.Ranking()))
 			if err != nil {
 				return fmt.Errorf("send track: %w", err)
@@ -123,8 +137,25 @@ func raceCommand(races *race.Tracker) Command {
 				time.Sleep(race.TickInterval)
 				r.Advance()
 
-				if _, err := s.ChannelMessageEdit(i.ChannelID, track.ID, raceTrackContent(r.Ranking())); err != nil {
-					return fmt.Errorf("update track: %w", err)
+				content := raceTrackContent(r.Ranking())
+
+				if r.Messages() < messagesBeforeResend {
+					if _, err := s.ChannelMessageEdit(i.ChannelID, track.ID, content); err != nil {
+						return fmt.Errorf("update track: %w", err)
+					}
+
+					continue
+				}
+
+				r.ResetMessages()
+
+				if err := s.ChannelMessageDelete(i.ChannelID, track.ID); err != nil {
+					return fmt.Errorf("delete track: %w", err)
+				}
+
+				track, err = s.ChannelMessageSend(i.ChannelID, content)
+				if err != nil {
+					return fmt.Errorf("resend track: %w", err)
 				}
 			}
 
@@ -179,6 +210,15 @@ func raceCommand(races *race.Tracker) Command {
 					Components: raceLobbyComponents(r, runners),
 				},
 			})
+		},
+		Message: func(s *discordgo.Session, m *discordgo.MessageCreate) {
+			if m.Author.ID == s.State.User.ID {
+				return
+			}
+
+			if r, ok := races.Find(m.ChannelID); ok {
+				r.CountMessage()
+			}
 		},
 	}
 }

@@ -26,7 +26,7 @@ func New(cfg config.Config, queries *database.Queries, logger *slog.Logger) (*Bo
 		return nil, fmt.Errorf("bot: create session: %w", err)
 	}
 
-	session.Identify.Intents = discordgo.IntentsGuilds
+	session.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildMessages
 
 	b := &Bot{
 		session:  session,
@@ -41,6 +41,7 @@ func New(cfg config.Config, queries *database.Queries, logger *slog.Logger) (*Bo
 
 	session.AddHandler(b.onReady)
 	session.AddHandler(b.onInteractionCreate)
+	session.AddHandler(b.onMessageCreate)
 
 	return b, nil
 }
@@ -84,6 +85,14 @@ func (b *Bot) registerCommands() error {
 
 func (b *Bot) onReady(s *discordgo.Session, r *discordgo.Ready) {
 	b.logger.Info("logged in", "user", r.User.String())
+}
+
+func (b *Bot) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
+	for _, cmd := range b.commands {
+		if cmd.Message != nil {
+			cmd.Message(s, m)
+		}
+	}
 }
 
 func (b *Bot) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {

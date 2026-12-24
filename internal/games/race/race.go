@@ -56,10 +56,11 @@ type Race struct {
 	Animals    []string
 	StartsAt   time.Time
 
-	mu      sync.Mutex
-	runners []Runner
-	locked  bool
-	outcome chan Outcome
+	mu       sync.Mutex
+	runners  []Runner
+	locked   bool
+	outcome  chan Outcome
+	messages int
 }
 
 func New(opts Options) *Race {
@@ -184,6 +185,27 @@ func (r *Race) Finished() bool {
 	return slices.ContainsFunc(r.runners, func(runner Runner) bool {
 		return runner.Progress >= r.Goal*10
 	})
+}
+
+func (r *Race) CountMessage() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.messages++
+}
+
+func (r *Race) Messages() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.messages
+}
+
+func (r *Race) ResetMessages() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.messages = 0
 }
 
 func (r *Race) Locked() bool {
