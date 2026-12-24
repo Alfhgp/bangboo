@@ -178,7 +178,7 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 				return fmt.Errorf("send result: %w", err)
 			}
 
-			return saveRaceStats(context.Background(), db, ranking)
+			return saveRace(context.Background(), db, r, ranking)
 		},
 		Component: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
 			r, ok := races.Find(i.ChannelID)
@@ -305,16 +305,25 @@ func raceResultEmbed(ranking []race.Runner) *discordgo.MessageEmbed {
 	}
 }
 
-func saveRaceStats(ctx context.Context, db *sql.DB, ranking []race.Runner) error {
+func saveRace(ctx context.Context, db *sql.DB, r *race.Race, ranking []race.Runner) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("save race stats: %w", err)
+		return fmt.Errorf("save race: %w", err)
 	}
 	defer func() {
 		_ = tx.Rollback()
 	}()
 
 	queries := database.New(tx)
+
+	gameID, err := queries.CreateGame(ctx, database.CreateGameParams{
+		Name:      "race",
+		ChannelID: r.ChannelID,
+		HostID:    r.HostID,
+	})
+	if err != nil {
+		return fmt.Errorf("save race: %w", err)
+	}
 
 	for i, runner := range ranking {
 		var wins, podiums int64
@@ -333,12 +342,21 @@ func saveRaceStats(ctx context.Context, db *sql.DB, ranking []race.Runner) error
 			Podiums: podiums,
 		})
 		if err != nil {
-			return fmt.Errorf("save race stats: %w", err)
+			return fmt.Errorf("save race: %w", err)
+		}
+
+		err = queries.AddGamePlayer(ctx, database.AddGamePlayerParams{
+			GameID:   gameID,
+			MemberID: runner.UserID,
+			Position: int64(i + 1),
+		})
+		if err != nil {
+			return fmt.Errorf("save race: %w", err)
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("save race stats: %w", err)
+		return fmt.Errorf("save race: %w", err)
 	}
 
 	return nil

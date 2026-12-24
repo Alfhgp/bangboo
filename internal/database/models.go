@@ -4,6 +4,24 @@
 
 package database
 
+import (
+	"time"
+)
+
+type Game struct {
+	ID        int64
+	Name      string
+	ChannelID string
+	HostID    string
+	PlayedAt  time.Time
+}
+
+type GamePlayer struct {
+	GameID   int64
+	MemberID string
+	Position int64
+}
+
 type Member struct {
 	ID          string
 	RaceWins    int64
