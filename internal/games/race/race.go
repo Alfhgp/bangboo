@@ -36,6 +36,7 @@ const (
 )
 
 type Options struct {
+	ID         string
 	ChannelID  string
 	HostID     string
 	MaxRunners int
@@ -50,6 +51,7 @@ type Runner struct {
 }
 
 type Race struct {
+	ID         string
 	ChannelID  string
 	HostID     string
 	MaxRunners int
@@ -66,6 +68,7 @@ type Race struct {
 
 func New(opts Options) *Race {
 	return &Race{
+		ID:         opts.ID,
 		ChannelID:  opts.ChannelID,
 		HostID:     opts.HostID,
 		MaxRunners: opts.MaxRunners,

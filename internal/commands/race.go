@@ -75,6 +75,7 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 			}
 
 			r := race.New(race.Options{
+				ID:         i.ID,
 				ChannelID:  i.ChannelID,
 				HostID:     i.Member.User.ID,
 				MaxRunners: maxRunners,
@@ -186,7 +187,9 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 			_, id, _ := strings.Cut(i.MessageComponentData().CustomID, ":")
 			action, arg, _ := strings.Cut(id, ":")
 
-			if !ok {
+			lobby := i.Message.InteractionMetadata
+
+			if !ok || lobby == nil || lobby.ID != r.ID {
 				return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 					Type: discordgo.InteractionResponseDeferredMessageUpdate,
 				})
