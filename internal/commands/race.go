@@ -18,8 +18,10 @@ const (
 	animalsPerRow        = 5
 	maxMessageLength     = 2000
 	messagesBeforeResend = 7
-	racePermissions      = discordgo.PermissionViewChannel | discordgo.PermissionSendMessages
+	racePermissions      = discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionEmbedLinks
 )
+
+var medals = []string{"🥇", "🥈", "🥉"}
 
 func raceCommand(races *race.Tracker) Command {
 	minRunners := float64(race.MinRunners)
@@ -53,7 +55,7 @@ func raceCommand(races *race.Tracker) Command {
 					Type: discordgo.InteractionResponseChannelMessageWithSource,
 					Data: &discordgo.InteractionResponseData{
 						Flags:   discordgo.MessageFlagsEphemeral,
-						Content: "Preciso das permissões de ver o canal e enviar mensagens aqui para começar uma corrida.",
+						Content: "Preciso das permissões de ver o canal, enviar mensagens e inserir links aqui para começar uma corrida.",
 					},
 				})
 			}
@@ -159,6 +161,18 @@ func raceCommand(races *race.Tracker) Command {
 				}
 			}
 
+			if err := s.ChannelMessageDelete(i.ChannelID, track.ID); err != nil {
+				return fmt.Errorf("delete track: %w", err)
+			}
+
+			if err := s.InteractionResponseDelete(i.Interaction); err != nil {
+				return fmt.Errorf("delete lobby: %w", err)
+			}
+
+			if _, err := s.ChannelMessageSendEmbed(i.ChannelID, raceResultEmbed(r.Ranking())); err != nil {
+				return fmt.Errorf("send result: %w", err)
+			}
+
 			return nil
 		},
 		Component: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
@@ -262,6 +276,28 @@ func raceTrackContent(ranking []race.Runner) string {
 	}
 
 	return track.String()
+}
+
+func raceResultEmbed(ranking []race.Runner) *discordgo.MessageEmbed {
+	winner := ranking[0]
+
+	lines := make([]string, 0, len(ranking))
+	for i, runner := range ranking {
+		position := fmt.Sprintf("`%dº`", i+1)
+		if i < len(medals) {
+			position = medals[i]
+		}
+
+		lines = append(lines, fmt.Sprintf("%s %s <@%s>", position, runner.Animal, runner.UserID))
+	}
+
+	return &discordgo.MessageEmbed{
+		Description: fmt.Sprintf(
+			"## %s <@%s> venceu a corrida!\n\n%s\n\n-# %d jogadores correram nesta partida.",
+			winner.Animal, winner.UserID, strings.Join(lines, "\n"), len(ranking),
+		),
+		Color: 0x57F287,
+	}
 }
 
 func raceLobbyFooter(host *discordgo.Member, goal int) *discordgo.MessageEmbedFooter {
