@@ -110,7 +110,7 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 			runners := r.Runners()
 
 			if outcome == race.Cancelled || len(runners) < race.MinRunners {
-				if err := s.InteractionResponseDelete(i.Interaction); err != nil {
+				if err := s.InteractionResponseDelete(i.Interaction); err != nil && !isUnknownMessage(err) {
 					return fmt.Errorf("delete lobby: %w", err)
 				}
 
@@ -128,7 +128,7 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 				Embeds:     &[]*discordgo.MessageEmbed{raceLobbyEmbed(r, runners, footer)},
 				Components: &components,
 			})
-			if err != nil {
+			if err != nil && !isUnknownMessage(err) {
 				return fmt.Errorf("lock lobby: %w", err)
 			}
 
@@ -172,7 +172,7 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 				return fmt.Errorf("delete track: %w", err)
 			}
 
-			if err := s.InteractionResponseDelete(i.Interaction); err != nil {
+			if err := s.InteractionResponseDelete(i.Interaction); err != nil && !isUnknownMessage(err) {
 				return fmt.Errorf("delete lobby: %w", err)
 			}
 
