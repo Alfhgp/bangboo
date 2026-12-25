@@ -1,7 +1,9 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
@@ -28,6 +30,7 @@ func battleRoyaleCommand(battles *games.Tracker[*battle.Battle]) Command {
 			}
 
 			b := battle.New(battle.Options{
+				ID:        i.ID,
 				ChannelID: i.ChannelID,
 				HostID:    i.Member.User.ID,
 			})
@@ -40,15 +43,17 @@ func battleRoyaleCommand(battles *games.Tracker[*battle.Battle]) Command {
 			err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 				Type: discordgo.InteractionResponseChannelMessageWithSource,
 				Data: &discordgo.InteractionResponseData{
-					Embeds:     []*discordgo.MessageEmbed{battleLobbyEmbed(b, battleLobbyFooter(i.Member))},
-					Components: battleLobbyComponents(),
+					Embeds:     []*discordgo.MessageEmbed{battleLobbyEmbed(b, nil, battleLobbyFooter(i.Member))},
+					Components: battleLobbyComponents(nil),
 				},
 			})
 			if err != nil {
 				return err
 			}
 
-			time.Sleep(time.Until(b.StartsAt))
+			for time.Now().Before(b.StartsAt()) {
+				time.Sleep(time.Until(b.StartsAt()))
+			}
 
 			if err := s.InteractionResponseDelete(i.Interaction); err != nil && !discord.IsUnknownMessage(err) {
 				return fmt.Errorf("delete lobby: %w", err)
@@ -58,13 +63,55 @@ func battleRoyaleCommand(battles *games.Tracker[*battle.Battle]) Command {
 
 			return err
 		},
+		Component: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
+			b, ok := battles.Find(i.ChannelID)
+
+			_, action, _ := strings.Cut(i.MessageComponentData().CustomID, ":")
+
+			lobby := i.Message.InteractionMetadata
+
+			if !ok || lobby == nil || lobby.ID != b.ID || action != "join" {
+				return reply.Ack(s, i)
+			}
+
+			err := b.Toggle(i.Member.User.ID, i.Member.User.Username)
+			if err != nil && !errors.Is(err, battle.ErrFull) {
+				return err
+			}
+
+			var footer *discordgo.MessageEmbedFooter
+			if len(i.Message.Embeds) > 0 {
+				footer = i.Message.Embeds[0].Footer
+			}
+
+			players := b.Players()
+
+			return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+				Type: discordgo.InteractionResponseUpdateMessage,
+				Data: &discordgo.InteractionResponseData{
+					Embeds:     []*discordgo.MessageEmbed{battleLobbyEmbed(b, players, footer)},
+					Components: battleLobbyComponents(players),
+				},
+			})
+		},
 	}
 }
 
-func battleLobbyEmbed(b *battle.Battle, footer *discordgo.MessageEmbedFooter) *discordgo.MessageEmbed {
+func battleLobbyEmbed(b *battle.Battle, players []battle.Player, footer *discordgo.MessageEmbedFooter) *discordgo.MessageEmbed {
+	list := "Ninguém entrou ainda."
+
+	if len(players) > 0 {
+		mentions := make([]string, 0, len(players))
+		for _, player := range players {
+			mentions = append(mentions, fmt.Sprintf("<@%s>", player.UserID))
+		}
+
+		list = strings.Join(mentions, ", ")
+	}
+
 	return &discordgo.MessageEmbed{
-		Title:       fmt.Sprintf("%s Jogadores: 0/%d", emoji.Swords, battle.MaxPlayers),
-		Description: fmt.Sprintf("Ninguém entrou ainda.\n\n-# Começa <t:%d:R>r.", b.StartsAt.Unix()),
+		Title:       fmt.Sprintf("%s Jogadores: %d/%d", emoji.Swords, len(players), battle.MaxPlayers),
+		Description: fmt.Sprintf("%s\n\n-# Começa <t:%d:R>r.", list, b.StartsAt().Unix()),
 		Color:       0xFF6B00,
 		Footer:      footer,
 	}
@@ -77,7 +124,15 @@ func battleLobbyFooter(host *discordgo.Member) *discordgo.MessageEmbedFooter {
 	}
 }
 
-func battleLobbyComponents() []discordgo.MessageComponent {
+func battleLobbyComponents(players []battle.Player) []discordgo.MessageComponent {
+	hasEnoughPlayers := len(players) >= battle.MinPlayers
+
+	startLabel := "Iniciar"
+	if !hasEnoughPlayers {
+		//fmt.Printf("Iniciar %d/%d\n", len(players), battle.MinPlayers)
+		startLabel = fmt.Sprintf("Iniciar %d/%d", len(players), battle.MinPlayers)
+	}
+
 	return []discordgo.MessageComponent{
 		discordgo.ActionsRow{
 			Components: []discordgo.MessageComponent{
@@ -89,9 +144,9 @@ func battleLobbyComponents() []discordgo.MessageComponent {
 				},
 				discordgo.Button{
 					CustomID: "battleroyale:start",
-					Label:    fmt.Sprintf("Iniciar 0/%d", battle.MinPlayers),
+					Label:    startLabel,
 					Style:    discordgo.SuccessButton,
-					Disabled: true,
+					Disabled: !hasEnoughPlayers,
 					Emoji:    emoji.Check.Component(),
 				},
 				discordgo.Button{
