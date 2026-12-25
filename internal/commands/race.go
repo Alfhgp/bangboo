@@ -16,6 +16,7 @@ import (
 
 	"github.com/alfhgp/bangboo/internal/database"
 	"github.com/alfhgp/bangboo/internal/discord"
+	"github.com/alfhgp/bangboo/internal/discord/emoji"
 	"github.com/alfhgp/bangboo/internal/discord/reply"
 	"github.com/alfhgp/bangboo/internal/games/race"
 	"github.com/alfhgp/bangboo/internal/podium"
@@ -57,7 +58,7 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 		},
 		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
 			if i.AppPermissions&racePermissions != racePermissions {
-				return reply.Private(s, i, "Preciso das permissões de ver o canal, enviar mensagens, inserir links e anexar arquivos aqui para começar uma corrida.")
+				return reply.Private(s, i, fmt.Sprintf("%s Preciso das permissões de ver o canal, enviar mensagens, inserir links e anexar arquivos aqui para começar uma corrida.", emoji.Perm))
 			}
 
 			maxRunners, goal := race.MaxRunners, race.MaxDistance
@@ -80,7 +81,7 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 			})
 
 			if err := races.Add(r); err != nil {
-				return reply.Private(s, i, "Já existe uma corrida neste canal, espere ela acabar para começar outra.")
+				return reply.Private(s, i, fmt.Sprintf("%s Já existe uma corrida neste canal, espere ela acabar para começar outra.", emoji.Alert))
 			}
 			defer races.Remove(r.ChannelID)
 
@@ -109,7 +110,7 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 					return nil
 				}
 
-				_, err = s.ChannelMessageSend(i.ChannelID, "Quantidade de corredores insuficiente. Corrida cancelada.")
+				_, err = s.ChannelMessageSend(i.ChannelID, fmt.Sprintf("%s Quantidade de corredores insuficiente. Corrida cancelada.", emoji.Info))
 				return err
 			}
 
@@ -278,7 +279,7 @@ func raceLobbyEmbed(r *race.Race, runners []race.Runner, footer *discordgo.Messa
 	}
 
 	return &discordgo.MessageEmbed{
-		Title:       fmt.Sprintf("Corredores: %d/%d", len(runners), r.MaxRunners),
+		Title:       fmt.Sprintf("%s Corredores: %d/%d", emoji.Flag, len(runners), r.MaxRunners),
 		Description: fmt.Sprintf("%s\n\n-# %s", list, status),
 		Color:       0xFF6B00,
 		Footer:      footer,
@@ -435,11 +436,13 @@ func raceLobbyComponents(r *race.Race, runners []race.Runner) []discordgo.Messag
 				Label:    startLabel,
 				Style:    discordgo.SuccessButton,
 				Disabled: !hasEnoughRunners,
+				Emoji:    emoji.Check.Component(),
 			},
 			discordgo.Button{
 				CustomID: "corrida:cancel",
 				Label:    "Cancelar",
 				Style:    discordgo.DangerButton,
+				Emoji:    emoji.Cross.Component(),
 			},
 		},
 	})
