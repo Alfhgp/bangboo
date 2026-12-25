@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 
@@ -14,7 +15,7 @@ import (
 	"github.com/alfhgp/bangboo/internal/games/battle"
 )
 
-const battlePermissions = discordgo.PermissionViewChannel | discordgo.PermissionSendMessages
+const battlePermissions = discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionEmbedLinks
 
 func battleRoyaleCommand(battles *games.Tracker[*battle.Battle]) Command {
 	return Command{
@@ -25,13 +26,20 @@ func battleRoyaleCommand(battles *games.Tracker[*battle.Battle]) Command {
 		},
 		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
 			if i.AppPermissions&battlePermissions != battlePermissions {
-				return reply.Private(s, i, fmt.Sprintf("%s Preciso das permissões de ver o canal e enviar mensagens aqui para começar um Battle Royale.", emoji.Perm))
+				return reply.Private(s, i, fmt.Sprintf("%s Preciso das permissões de ver o canal, enviar mensagens e inserir links aqui para começar um Battle Royale.", emoji.Perm))
+			}
+
+			guild, err := s.State.Guild(i.GuildID)
+			if err != nil {
+				return fmt.Errorf("find guild: %w", err)
 			}
 
 			b := battle.New(battle.Options{
 				ID:        i.ID,
 				ChannelID: i.ChannelID,
 				HostID:    i.Member.User.ID,
+				BotName:   s.State.User.Username,
+				GuildName: guild.Name,
 			})
 
 			if err := battles.Add(b.ChannelID, b); err != nil {
@@ -41,7 +49,7 @@ func battleRoyaleCommand(battles *games.Tracker[*battle.Battle]) Command {
 
 			footer := battleLobbyFooter(i.Member)
 
-			err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			err = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 				Type: discordgo.InteractionResponseChannelMessageWithSource,
 				Data: &discordgo.InteractionResponseData{
 					Embeds:     []*discordgo.MessageEmbed{battleLobbyEmbed(b, nil, footer)},
@@ -76,6 +84,46 @@ func battleRoyaleCommand(battles *games.Tracker[*battle.Battle]) Command {
 			})
 			if err != nil && !discord.IsUnknownMessage(err) {
 				return fmt.Errorf("lock lobby: %w", err)
+			}
+
+			b.ResetMessages()
+
+			arena, err := s.ChannelMessageSendEmbed(i.ChannelID, battleArenaEmbed(b))
+			if err != nil {
+				return fmt.Errorf("send arena: %w", err)
+			}
+
+			delay := battle.StartDelay
+
+			for !b.Finished() {
+				time.Sleep(delay)
+				delay = battle.RoundInterval
+
+				b.Round()
+
+				embed := battleArenaEmbed(b)
+
+				if b.Messages() < messagesBeforeResend {
+					_, err := s.ChannelMessageEditEmbed(i.ChannelID, arena.ID, embed)
+					if err == nil {
+						continue
+					}
+
+					if !discord.IsUnknownMessage(err) {
+						return fmt.Errorf("update arena: %w", err)
+					}
+				} else {
+					b.ResetMessages()
+
+					if err := s.ChannelMessageDelete(i.ChannelID, arena.ID); err != nil && !discord.IsUnknownMessage(err) {
+						return fmt.Errorf("delete arena: %w", err)
+					}
+				}
+
+				arena, err = s.ChannelMessageSendEmbed(i.ChannelID, embed)
+				if err != nil {
+					return fmt.Errorf("resend arena: %w", err)
+				}
 			}
 
 			return nil
@@ -119,6 +167,15 @@ func battleRoyaleCommand(battles *games.Tracker[*battle.Battle]) Command {
 					Components: battleLobbyComponents(b, players),
 				},
 			})
+		},
+		Message: func(s *discordgo.Session, m *discordgo.MessageCreate) {
+			if m.Author.ID == s.State.User.ID {
+				return
+			}
+
+			if b, ok := battles.Find(m.ChannelID); ok {
+				b.CountMessage()
+			}
 		},
 	}
 }
@@ -192,5 +249,36 @@ func battleLobbyComponents(b *battle.Battle, players []battle.Player) []discordg
 				},
 			},
 		},
+	}
+}
+
+func battleArenaEmbed(b *battle.Battle) *discordgo.MessageEmbed {
+	log := fmt.Sprintf("%s Os jogadores estão entrando na arena...", emoji.Swords)
+	if lines := b.Log(); len(lines) > 0 {
+		log = strings.Join(lines, "\n")
+	}
+
+	alive, dead := 0, 0
+	for _, player := range b.Players() {
+		if player.Alive {
+			alive++
+		} else {
+			dead++
+		}
+	}
+
+	aliveLabel := "vivos"
+	if alive == 1 {
+		aliveLabel = "vivo"
+	}
+
+	deadLabel := "mortos"
+	if dead == 1 {
+		deadLabel = "morto"
+	}
+
+	return &discordgo.MessageEmbed{
+		Description: fmt.Sprintf("%s\n\n-# %d %s - %d %s", log, alive, aliveLabel, dead, deadLabel),
+		Color:       0xFF6B00,
 	}
 }
