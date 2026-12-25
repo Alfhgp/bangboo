@@ -2,14 +2,20 @@ package commands
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 
+	"github.com/alfhgp/bangboo/internal/discord"
 	"github.com/alfhgp/bangboo/internal/discord/emoji"
+	"github.com/alfhgp/bangboo/internal/discord/reply"
+	"github.com/alfhgp/bangboo/internal/games"
 	"github.com/alfhgp/bangboo/internal/games/battle"
 )
 
-func battleRoyaleCommand() Command {
+const battlePermissions = discordgo.PermissionViewChannel | discordgo.PermissionSendMessages
+
+func battleRoyaleCommand(battles *games.Tracker[*battle.Battle]) Command {
 	return Command{
 		Definition: &discordgo.ApplicationCommand{
 			Name:        "battleroyale",
@@ -17,18 +23,40 @@ func battleRoyaleCommand() Command {
 			Contexts:    &[]discordgo.InteractionContextType{discordgo.InteractionContextGuild},
 		},
 		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
+			if i.AppPermissions&battlePermissions != battlePermissions {
+				return reply.Private(s, i, fmt.Sprintf("%s Preciso das permissões de ver o canal e enviar mensagens aqui para começar um Battle Royale.", emoji.Perm))
+			}
+
 			b := battle.New(battle.Options{
 				ChannelID: i.ChannelID,
 				HostID:    i.Member.User.ID,
 			})
 
-			return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			if err := battles.Add(b.ChannelID, b); err != nil {
+				return reply.Private(s, i, fmt.Sprintf("%s Já existe um Battle Royale neste canal, espere ele acabar para começar outro.", emoji.Alert))
+			}
+			defer battles.Remove(b.ChannelID)
+
+			err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 				Type: discordgo.InteractionResponseChannelMessageWithSource,
 				Data: &discordgo.InteractionResponseData{
 					Embeds:     []*discordgo.MessageEmbed{battleLobbyEmbed(b, battleLobbyFooter(i.Member))},
 					Components: battleLobbyComponents(),
 				},
 			})
+			if err != nil {
+				return err
+			}
+
+			time.Sleep(time.Until(b.StartsAt))
+
+			if err := s.InteractionResponseDelete(i.Interaction); err != nil && !discord.IsUnknownMessage(err) {
+				return fmt.Errorf("delete lobby: %w", err)
+			}
+
+			_, err = s.ChannelMessageSend(i.ChannelID, fmt.Sprintf("%s Quantidade de jogadores insuficiente. Battle Royale cancelado.", emoji.Info))
+
+			return err
 		},
 	}
 }

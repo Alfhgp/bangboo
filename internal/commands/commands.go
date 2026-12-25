@@ -6,6 +6,7 @@ import (
 	"github.com/bwmarrin/discordgo"
 
 	"github.com/alfhgp/bangboo/internal/games"
+	"github.com/alfhgp/bangboo/internal/games/battle"
 	"github.com/alfhgp/bangboo/internal/games/race"
 )
 
@@ -22,6 +23,6 @@ func All(db *sql.DB) []Command {
 	return []Command{
 		pingCommand(),
 		raceCommand(games.NewTracker[*race.Race](), db),
-		battleRoyaleCommand(),
+		battleRoyaleCommand(games.NewTracker[*battle.Battle]()),
 	}
 }
