@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/bwmarrin/discordgo"
 
@@ -40,28 +39,46 @@ func battleRoyaleCommand(battles *games.Tracker[*battle.Battle]) Command {
 			}
 			defer battles.Remove(b.ChannelID)
 
+			footer := battleLobbyFooter(i.Member)
+
 			err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 				Type: discordgo.InteractionResponseChannelMessageWithSource,
 				Data: &discordgo.InteractionResponseData{
-					Embeds:     []*discordgo.MessageEmbed{battleLobbyEmbed(b, nil, battleLobbyFooter(i.Member))},
-					Components: battleLobbyComponents(nil),
+					Embeds:     []*discordgo.MessageEmbed{battleLobbyEmbed(b, nil, footer)},
+					Components: battleLobbyComponents(b, nil),
 				},
 			})
 			if err != nil {
 				return err
 			}
 
-			for time.Now().Before(b.StartsAt()) {
-				time.Sleep(time.Until(b.StartsAt()))
+			outcome := b.Wait()
+			players := b.Players()
+
+			if outcome == battle.Cancelled || len(players) < battle.MinPlayers {
+				if err := s.InteractionResponseDelete(i.Interaction); err != nil && !discord.IsUnknownMessage(err) {
+					return fmt.Errorf("delete lobby: %w", err)
+				}
+
+				if outcome == battle.Cancelled {
+					return nil
+				}
+
+				_, err = s.ChannelMessageSend(i.ChannelID, fmt.Sprintf("%s Quantidade de jogadores insuficiente. Battle Royale cancelado.", emoji.Info))
+				return err
 			}
 
-			if err := s.InteractionResponseDelete(i.Interaction); err != nil && !discord.IsUnknownMessage(err) {
-				return fmt.Errorf("delete lobby: %w", err)
+			components := battleLobbyComponents(b, players)
+
+			_, err = s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
+				Embeds:     &[]*discordgo.MessageEmbed{battleLobbyEmbed(b, players, footer)},
+				Components: &components,
+			})
+			if err != nil && !discord.IsUnknownMessage(err) {
+				return fmt.Errorf("lock lobby: %w", err)
 			}
 
-			_, err = s.ChannelMessageSend(i.ChannelID, fmt.Sprintf("%s Quantidade de jogadores insuficiente. Battle Royale cancelado.", emoji.Info))
-
-			return err
+			return nil
 		},
 		Component: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
 			b, ok := battles.Find(i.ChannelID)
@@ -70,12 +87,21 @@ func battleRoyaleCommand(battles *games.Tracker[*battle.Battle]) Command {
 
 			lobby := i.Message.InteractionMetadata
 
-			if !ok || lobby == nil || lobby.ID != b.ID || action != "join" {
+			if !ok || lobby == nil || lobby.ID != b.ID {
+				return reply.Ack(s, i)
+			}
+
+			switch action {
+			case "start":
+				_ = b.Start(i.Member.User.ID)
+				return reply.Ack(s, i)
+			case "cancel":
+				_ = b.Cancel(i.Member.User.ID)
 				return reply.Ack(s, i)
 			}
 
 			err := b.Toggle(i.Member.User.ID, i.Member.User.Username)
-			if err != nil && !errors.Is(err, battle.ErrFull) {
+			if err != nil && !errors.Is(err, battle.ErrLocked) {
 				return err
 			}
 
@@ -90,7 +116,7 @@ func battleRoyaleCommand(battles *games.Tracker[*battle.Battle]) Command {
 				Type: discordgo.InteractionResponseUpdateMessage,
 				Data: &discordgo.InteractionResponseData{
 					Embeds:     []*discordgo.MessageEmbed{battleLobbyEmbed(b, players, footer)},
-					Components: battleLobbyComponents(players),
+					Components: battleLobbyComponents(b, players),
 				},
 			})
 		},
@@ -109,9 +135,14 @@ func battleLobbyEmbed(b *battle.Battle, players []battle.Player, footer *discord
 		list = strings.Join(mentions, ", ")
 	}
 
+	status := fmt.Sprintf("Começa <t:%d:R>r.", b.StartsAt().Unix())
+	if b.Locked() {
+		status = "A batalha começou!"
+	}
+
 	return &discordgo.MessageEmbed{
 		Title:       fmt.Sprintf("%s Jogadores: %d/%d", emoji.Swords, len(players), battle.MaxPlayers),
-		Description: fmt.Sprintf("%s\n\n-# Começa <t:%d:R>r.", list, b.StartsAt().Unix()),
+		Description: fmt.Sprintf("%s\n\n-# %s", list, status),
 		Color:       0xFF6B00,
 		Footer:      footer,
 	}
@@ -124,7 +155,11 @@ func battleLobbyFooter(host *discordgo.Member) *discordgo.MessageEmbedFooter {
 	}
 }
 
-func battleLobbyComponents(players []battle.Player) []discordgo.MessageComponent {
+func battleLobbyComponents(b *battle.Battle, players []battle.Player) []discordgo.MessageComponent {
+	if b.Locked() {
+		return []discordgo.MessageComponent{}
+	}
+
 	hasEnoughPlayers := len(players) >= battle.MinPlayers
 
 	startLabel := "Iniciar"
