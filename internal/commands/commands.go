@@ -5,6 +5,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
+	"github.com/alfhgp/bangboo/internal/games"
 	"github.com/alfhgp/bangboo/internal/games/race"
 )
 
@@ -20,7 +21,7 @@ type Command struct {
 func All(db *sql.DB) []Command {
 	return []Command{
 		pingCommand(),
-		raceCommand(race.NewTracker(), db),
+		raceCommand(games.NewTracker[*race.Race](), db),
 		battleRoyaleCommand(),
 	}
 }

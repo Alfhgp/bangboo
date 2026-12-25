@@ -18,6 +18,7 @@ import (
 	"github.com/alfhgp/bangboo/internal/discord"
 	"github.com/alfhgp/bangboo/internal/discord/emoji"
 	"github.com/alfhgp/bangboo/internal/discord/reply"
+	"github.com/alfhgp/bangboo/internal/games"
 	"github.com/alfhgp/bangboo/internal/games/race"
 	"github.com/alfhgp/bangboo/internal/podium"
 )
@@ -30,7 +31,7 @@ const (
 	podiumTimeout        = 15 * time.Second
 )
 
-func raceCommand(races *race.Tracker, db *sql.DB) Command {
+func raceCommand(races *games.Tracker[*race.Race], db *sql.DB) Command {
 	minRunners := float64(race.MinRunners)
 	minDistance := float64(1)
 
@@ -80,7 +81,7 @@ func raceCommand(races *race.Tracker, db *sql.DB) Command {
 				Goal:       goal,
 			})
 
-			if err := races.Add(r); err != nil {
+			if err := races.Add(r.ChannelID, r); err != nil {
 				return reply.Private(s, i, fmt.Sprintf("%s Já existe uma corrida neste canal, espere ela acabar para começar outra.", emoji.Alert))
 			}
 			defer races.Remove(r.ChannelID)
