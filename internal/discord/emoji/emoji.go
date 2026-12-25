@@ -13,12 +13,13 @@ type Emoji struct {
 }
 
 var (
-	Perm  = Emoji{Name: "perm", ID: "1586001753902416024"}
-	Info  = Emoji{Name: "info", ID: "1586001854419177482"}
-	Flag  = Emoji{Name: "flag", ID: "1586001880277065869"}
-	Cross = Emoji{Name: "cross", ID: "1586001688639180860"}
-	Check = Emoji{Name: "check", ID: "1586001650173218920"}
-	Alert = Emoji{Name: "alert", ID: "1586001828955426896"}
+	Perm   = Emoji{Name: "perm", ID: "1586001753902416024"}
+	Info   = Emoji{Name: "info", ID: "1586001854419177482"}
+	Flag   = Emoji{Name: "flag", ID: "1586001880277065869"}
+	Cross  = Emoji{Name: "cross", ID: "1586001688639180860"}
+	Check  = Emoji{Name: "check", ID: "1586001650173218920"}
+	Alert  = Emoji{Name: "alert", ID: "1586001828955426896"}
+	Swords = Emoji{Name: "swords", ID: "1586029347381186761"}
 )
 
 func (e Emoji) String() string {

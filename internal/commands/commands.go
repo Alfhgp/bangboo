@@ -21,5 +21,6 @@ func All(db *sql.DB) []Command {
 	return []Command{
 		pingCommand(),
 		raceCommand(race.NewTracker(), db),
+		battleRoyaleCommand(),
 	}
 }
