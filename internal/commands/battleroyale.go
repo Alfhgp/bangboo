@@ -25,7 +25,8 @@ func battleRoyaleCommand() Command {
 			return s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 				Type: discordgo.InteractionResponseChannelMessageWithSource,
 				Data: &discordgo.InteractionResponseData{
-					Embeds: []*discordgo.MessageEmbed{battleLobbyEmbed(b, battleLobbyFooter(i.Member))},
+					Embeds:     []*discordgo.MessageEmbed{battleLobbyEmbed(b, battleLobbyFooter(i.Member))},
+					Components: battleLobbyComponents(),
 				},
 			})
 		},
@@ -45,5 +46,33 @@ func battleLobbyFooter(host *discordgo.Member) *discordgo.MessageEmbedFooter {
 	return &discordgo.MessageEmbedFooter{
 		Text:    fmt.Sprintf("Iniciada por %s.", host.DisplayName()),
 		IconURL: host.User.AvatarURL(""),
+	}
+}
+
+func battleLobbyComponents() []discordgo.MessageComponent {
+	return []discordgo.MessageComponent{
+		discordgo.ActionsRow{
+			Components: []discordgo.MessageComponent{
+				discordgo.Button{
+					CustomID: "battleroyale:join",
+					Label:    "Entrar / Sair",
+					Style:    discordgo.SecondaryButton,
+					Emoji:    emoji.Sword.Component(),
+				},
+				discordgo.Button{
+					CustomID: "battleroyale:start",
+					Label:    fmt.Sprintf("Iniciar 0/%d", battle.MinPlayers),
+					Style:    discordgo.SuccessButton,
+					Disabled: true,
+					Emoji:    emoji.Check.Component(),
+				},
+				discordgo.Button{
+					CustomID: "battleroyale:cancel",
+					Label:    "Cancelar",
+					Style:    discordgo.DangerButton,
+					Emoji:    emoji.Cross.Component(),
+				},
+			},
+		},
 	}
 }

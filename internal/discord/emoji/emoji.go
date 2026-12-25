@@ -20,6 +20,7 @@ var (
 	Check  = Emoji{Name: "check", ID: "1586001650173218920"}
 	Alert  = Emoji{Name: "alert", ID: "1586001828955426896"}
 	Swords = Emoji{Name: "swords", ID: "1586029347381186761"}
+	Sword  = Emoji{Name: "sword", ID: "1586030123365179532"}
 )
 
 func (e Emoji) String() string {
