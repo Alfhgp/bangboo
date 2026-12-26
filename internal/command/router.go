@@ -6,6 +6,9 @@ import (
 	"strings"
 
 	"github.com/bwmarrin/discordgo"
+
+	"github.com/alfhgp/bangboo/internal/discord/emoji"
+	"github.com/alfhgp/bangboo/internal/discord/reply"
 )
 
 type Router struct {
@@ -65,6 +68,16 @@ func (r *Router) HandleInteraction(s *discordgo.Session, i *discordgo.Interactio
 		cmd, ok := r.commands[name]
 		if !ok {
 			r.logger.Warn("unknown command", "name", name)
+			return
+		}
+
+		if missing := missingPermissions(i.AppPermissions, cmd.BotPermissions); missing != 0 {
+			content := fmt.Sprintf("%s Preciso das permissões de %s aqui para usar este comando.", emoji.Perm, describePermissions(missing))
+
+			if err := reply.Private(s, i, content); err != nil {
+				r.logger.Error("reply missing permissions", "name", name, "err", err)
+			}
+
 			return
 		}
 

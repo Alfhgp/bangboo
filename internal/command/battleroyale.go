@@ -19,19 +19,14 @@ import (
 	"github.com/alfhgp/bangboo/internal/games/battle"
 )
 
-const battlePermissions = discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionEmbedLinks
-
 func registerBattleRoyale(router *Router, db *sql.DB) {
 	battles := games.NewTracker[*battle.Battle]()
 
 	router.AddCommand(Command{
-		Name:        "battleroyale",
-		Description: "Entre na Arena e lute por sua vida!",
+		Name:           "battleroyale",
+		Description:    "Entre na Arena e lute por sua vida!",
+		BotPermissions: discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionEmbedLinks,
 		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
-			if i.AppPermissions&battlePermissions != battlePermissions {
-				return reply.Private(s, i, fmt.Sprintf("%s Preciso das permissões de ver o canal, enviar mensagens e inserir links aqui para começar um Battle Royale.", emoji.Perm))
-			}
-
 			guild, err := s.State.Guild(i.GuildID)
 			if err != nil {
 				return fmt.Errorf("find guild: %w", err)

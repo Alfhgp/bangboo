@@ -11,10 +11,11 @@ type Handler func(s *discordgo.Session, i *discordgo.InteractionCreate) error
 type Listener func(s *discordgo.Session, m *discordgo.MessageCreate)
 
 type Command struct {
-	Name        string
-	Description string
-	Options     []*discordgo.ApplicationCommandOption
-	Run         Handler
+	Name           string
+	Description    string
+	Options        []*discordgo.ApplicationCommandOption
+	BotPermissions int64
+	Run            Handler
 }
 
 type Component struct {

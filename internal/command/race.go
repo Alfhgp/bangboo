@@ -27,7 +27,6 @@ const (
 	animalsPerRow        = 5
 	maxMessageLength     = 2000
 	messagesBeforeResend = 7
-	racePermissions      = discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionEmbedLinks | discordgo.PermissionAttachFiles
 	podiumTimeout        = 15 * time.Second
 )
 
@@ -56,11 +55,8 @@ func registerRace(router *Router, db *sql.DB) {
 				MaxValue:    race.MaxDistance,
 			},
 		},
+		BotPermissions: discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionEmbedLinks | discordgo.PermissionAttachFiles,
 		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
-			if i.AppPermissions&racePermissions != racePermissions {
-				return reply.Private(s, i, fmt.Sprintf("%s Preciso das permissões de ver o canal, enviar mensagens, inserir links e anexar arquivos aqui para começar uma corrida.", emoji.Perm))
-			}
-
 			maxRunners, goal := race.MaxRunners, race.MaxDistance
 
 			for _, opt := range i.ApplicationCommandData().Options {
