@@ -206,27 +206,14 @@ func registerRace(router *Router, db *sql.DB) {
 	})
 
 	router.AddComponent(Component{
-		ID: "corrida",
+		ID: "corrida:join",
 		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
-			r, ok := races.Find(i.ChannelID)
-
-			_, id, _ := strings.Cut(i.MessageComponentData().CustomID, ":")
-			action, arg, _ := strings.Cut(id, ":")
-
-			lobby := i.Message.InteractionMetadata
-
-			if !ok || lobby == nil || lobby.ID != r.ID {
+			r, ok := findRaceLobby(races, i)
+			if !ok {
 				return reply.Ack(s, i)
 			}
 
-			switch action {
-			case "start":
-				_ = r.Start(i.Member.User.ID)
-				return reply.Ack(s, i)
-			case "cancel":
-				_ = r.Cancel(i.Member.User.ID)
-				return reply.Ack(s, i)
-			}
+			arg := strings.TrimPrefix(i.MessageComponentData().CustomID, "corrida:join:")
 
 			position, err := strconv.Atoi(arg)
 			if err != nil {
@@ -255,6 +242,28 @@ func registerRace(router *Router, db *sql.DB) {
 		},
 	})
 
+	router.AddComponent(Component{
+		ID: "corrida:start",
+		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
+			if r, ok := findRaceLobby(races, i); ok {
+				_ = r.Start(i.Member.User.ID)
+			}
+
+			return reply.Ack(s, i)
+		},
+	})
+
+	router.AddComponent(Component{
+		ID: "corrida:cancel",
+		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
+			if r, ok := findRaceLobby(races, i); ok {
+				_ = r.Cancel(i.Member.User.ID)
+			}
+
+			return reply.Ack(s, i)
+		},
+	})
+
 	router.AddListener(func(s *discordgo.Session, m *discordgo.MessageCreate) {
 		if m.Author.ID == s.State.User.ID {
 			return
@@ -264,6 +273,18 @@ func registerRace(router *Router, db *sql.DB) {
 			r.CountMessage()
 		}
 	})
+}
+
+func findRaceLobby(races *games.Tracker[*race.Race], i *discordgo.InteractionCreate) (*race.Race, bool) {
+	r, ok := races.Find(i.ChannelID)
+
+	lobby := i.Message.InteractionMetadata
+
+	if !ok || lobby == nil || lobby.ID != r.ID {
+		return nil, false
+	}
+
+	return r, true
 }
 
 func raceLobbyEmbed(r *race.Race, runners []race.Runner, footer *discordgo.MessageEmbedFooter) *discordgo.MessageEmbed {
