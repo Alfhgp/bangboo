@@ -215,7 +215,7 @@ func battleLobbyEmbed(b *battle.Battle, players []battle.Player, footer *discord
 		list = strings.Join(mentions, ", ")
 	}
 
-	status := fmt.Sprintf("Começa <t:%d:R>r.", b.StartsAt().Unix())
+	status := fmt.Sprintf("Começa <t:%d:R>.", b.StartsAt().Unix())
 	if b.Locked() {
 		status = "A batalha começou!"
 	}
