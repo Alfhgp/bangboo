@@ -153,24 +153,10 @@ func registerBattleRoyale(router *Router, db *sql.DB) {
 	})
 
 	router.AddComponent(Component{
-		ID: "battleroyale",
+		ID: "battleroyale:join",
 		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
-			b, ok := battles.Find(i.ChannelID)
-
-			_, action, _ := strings.Cut(i.MessageComponentData().CustomID, ":")
-
-			lobby := i.Message.InteractionMetadata
-
-			if !ok || lobby == nil || lobby.ID != b.ID {
-				return reply.Ack(s, i)
-			}
-
-			switch action {
-			case "start":
-				_ = b.Start(i.Member.User.ID)
-				return reply.Ack(s, i)
-			case "cancel":
-				_ = b.Cancel(i.Member.User.ID)
+			b, ok := findBattleLobby(battles, i)
+			if !ok {
 				return reply.Ack(s, i)
 			}
 
@@ -196,6 +182,28 @@ func registerBattleRoyale(router *Router, db *sql.DB) {
 		},
 	})
 
+	router.AddComponent(Component{
+		ID: "battleroyale:start",
+		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
+			if b, ok := findBattleLobby(battles, i); ok {
+				_ = b.Start(i.Member.User.ID)
+			}
+
+			return reply.Ack(s, i)
+		},
+	})
+
+	router.AddComponent(Component{
+		ID: "battleroyale:cancel",
+		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
+			if b, ok := findBattleLobby(battles, i); ok {
+				_ = b.Cancel(i.Member.User.ID)
+			}
+
+			return reply.Ack(s, i)
+		},
+	})
+
 	router.AddListener(func(s *discordgo.Session, m *discordgo.MessageCreate) {
 		if m.Author.ID == s.State.User.ID {
 			return
@@ -205,6 +213,18 @@ func registerBattleRoyale(router *Router, db *sql.DB) {
 			b.CountMessage()
 		}
 	})
+}
+
+func findBattleLobby(battles *games.Tracker[*battle.Battle], i *discordgo.InteractionCreate) (*battle.Battle, bool) {
+	b, ok := battles.Find(i.ChannelID)
+
+	lobby := i.Message.InteractionMetadata
+
+	if !ok || lobby == nil || lobby.ID != b.ID {
+		return nil, false
+	}
+
+	return b, true
 }
 
 func battleLobbyEmbed(b *battle.Battle, players []battle.Player, footer *discordgo.MessageEmbedFooter) *discordgo.MessageEmbed {
