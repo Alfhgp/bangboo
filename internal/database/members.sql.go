@@ -20,7 +20,7 @@ func (q *Queries) DeleteMember(ctx context.Context, id string) error {
 }
 
 const getMember = `-- name: GetMember :one
-SELECT id, race_wins, race_podiums, race_matches FROM members
+SELECT id, race_wins, race_podiums, race_matches, battle_wins, battle_kills, battle_deaths, battle_matches FROM members
 WHERE id = ?
 `
 
@@ -32,8 +32,39 @@ func (q *Queries) GetMember(ctx context.Context, id string) (Member, error) {
 		&i.RaceWins,
 		&i.RacePodiums,
 		&i.RaceMatches,
+		&i.BattleWins,
+		&i.BattleKills,
+		&i.BattleDeaths,
+		&i.BattleMatches,
 	)
 	return i, err
+}
+
+const recordBattleResult = `-- name: RecordBattleResult :exec
+INSERT INTO members (id, battle_wins, battle_kills, battle_deaths, battle_matches)
+VALUES (?1, ?2, ?3, ?4, 1)
+ON CONFLICT (id) DO UPDATE SET
+    battle_wins = battle_wins + excluded.battle_wins,
+    battle_kills = battle_kills + excluded.battle_kills,
+    battle_deaths = battle_deaths + excluded.battle_deaths,
+    battle_matches = battle_matches + 1
+`
+
+type RecordBattleResultParams struct {
+	ID     string
+	Wins   int64
+	Kills  int64
+	Deaths int64
+}
+
+func (q *Queries) RecordBattleResult(ctx context.Context, arg RecordBattleResultParams) error {
+	_, err := q.db.ExecContext(ctx, recordBattleResult,
+		arg.ID,
+		arg.Wins,
+		arg.Kills,
+		arg.Deaths,
+	)
+	return err
 }
 
 const recordRaceResult = `-- name: RecordRaceResult :exec

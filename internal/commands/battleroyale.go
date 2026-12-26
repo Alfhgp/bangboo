@@ -1,6 +1,8 @@
 package commands
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
+	"github.com/alfhgp/bangboo/internal/database"
 	"github.com/alfhgp/bangboo/internal/discord"
 	"github.com/alfhgp/bangboo/internal/discord/emoji"
 	"github.com/alfhgp/bangboo/internal/discord/reply"
@@ -18,7 +21,7 @@ import (
 
 const battlePermissions = discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionEmbedLinks
 
-func battleRoyaleCommand(battles *games.Tracker[*battle.Battle]) Command {
+func battleRoyaleCommand(battles *games.Tracker[*battle.Battle], db *sql.DB) Command {
 	return Command{
 		Definition: &discordgo.ApplicationCommand{
 			Name:        "battleroyale",
@@ -137,6 +140,10 @@ func battleRoyaleCommand(battles *games.Tracker[*battle.Battle]) Command {
 				return fmt.Errorf("delete lobby: %w", err)
 			}
 
+			if err := saveBattle(context.Background(), db, b); err != nil {
+				return err
+			}
+
 			_, err = s.ChannelMessageSendEmbed(i.ChannelID, battleResultEmbed(b))
 			if err != nil {
 				return fmt.Errorf("send result: %w", err)
@@ -219,6 +226,62 @@ func battleLobbyEmbed(b *battle.Battle, players []battle.Player, footer *discord
 		Color:       0xFF6B00,
 		Footer:      footer,
 	}
+}
+
+func saveBattle(ctx context.Context, db *sql.DB, b *battle.Battle) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("save battle: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	queries := database.New(tx)
+
+	gameID, err := queries.CreateGame(ctx, database.CreateGameParams{
+		Name:      "battleroyale",
+		ChannelID: b.ChannelID,
+		HostID:    b.HostID,
+	})
+	if err != nil {
+		return fmt.Errorf("save battle: %w", err)
+	}
+
+	for i, player := range b.Scoreboard() {
+		var wins, deaths int64
+
+		if player.Alive {
+			wins = 1
+		} else {
+			deaths = 1
+		}
+
+		err := queries.RecordBattleResult(ctx, database.RecordBattleResultParams{
+			ID:     player.UserID,
+			Wins:   wins,
+			Kills:  int64(player.Kills),
+			Deaths: deaths,
+		})
+		if err != nil {
+			return fmt.Errorf("save battle: %w", err)
+		}
+
+		err = queries.AddGamePlayer(ctx, database.AddGamePlayerParams{
+			GameID:   gameID,
+			MemberID: player.UserID,
+			Position: int64(i + 1),
+		})
+		if err != nil {
+			return fmt.Errorf("save battle: %w", err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("save battle: %w", err)
+	}
+
+	return nil
 }
 
 func battleLobbyFooter(host *discordgo.Member) *discordgo.MessageEmbedFooter {

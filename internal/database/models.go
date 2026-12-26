@@ -23,8 +23,12 @@ type GamePlayer struct {
 }
 
 type Member struct {
-	ID          string
-	RaceWins    int64
-	RacePodiums int64
-	RaceMatches int64
+	ID            string
+	RaceWins      int64
+	RacePodiums   int64
+	RaceMatches   int64
+	BattleWins    int64
+	BattleKills   int64
+	BattleDeaths  int64
+	BattleMatches int64
 }

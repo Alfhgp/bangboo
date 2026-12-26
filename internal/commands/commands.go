@@ -23,6 +23,6 @@ func All(db *sql.DB) []Command {
 	return []Command{
 		pingCommand(),
 		raceCommand(games.NewTracker[*race.Race](), db),
-		battleRoyaleCommand(games.NewTracker[*battle.Battle]()),
+		battleRoyaleCommand(games.NewTracker[*battle.Battle](), db),
 	}
 }
