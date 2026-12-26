@@ -1,4 +1,4 @@
-package commands
+package command
 
 import (
 	"context"
@@ -21,13 +21,12 @@ import (
 
 const battlePermissions = discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionEmbedLinks
 
-func battleRoyaleCommand(battles *games.Tracker[*battle.Battle], db *sql.DB) Command {
-	return Command{
-		Definition: &discordgo.ApplicationCommand{
-			Name:        "battleroyale",
-			Description: "Entre na Arena e lute por sua vida!",
-			Contexts:    &[]discordgo.InteractionContextType{discordgo.InteractionContextGuild},
-		},
+func registerBattleRoyale(router *Router, db *sql.DB) {
+	battles := games.NewTracker[*battle.Battle]()
+
+	router.AddCommand(Command{
+		Name:        "battleroyale",
+		Description: "Entre na Arena e lute por sua vida!",
 		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
 			if i.AppPermissions&battlePermissions != battlePermissions {
 				return reply.Private(s, i, fmt.Sprintf("%s Preciso das permissões de ver o canal, enviar mensagens e inserir links aqui para começar um Battle Royale.", emoji.Perm))
@@ -151,7 +150,11 @@ func battleRoyaleCommand(battles *games.Tracker[*battle.Battle], db *sql.DB) Com
 
 			return nil
 		},
-		Component: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
+	})
+
+	router.AddComponent(Component{
+		ID: "battleroyale",
+		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
 			b, ok := battles.Find(i.ChannelID)
 
 			_, action, _ := strings.Cut(i.MessageComponentData().CustomID, ":")
@@ -191,16 +194,17 @@ func battleRoyaleCommand(battles *games.Tracker[*battle.Battle], db *sql.DB) Com
 				},
 			})
 		},
-		Message: func(s *discordgo.Session, m *discordgo.MessageCreate) {
-			if m.Author.ID == s.State.User.ID {
-				return
-			}
+	})
 
-			if b, ok := battles.Find(m.ChannelID); ok {
-				b.CountMessage()
-			}
-		},
-	}
+	router.AddListener(func(s *discordgo.Session, m *discordgo.MessageCreate) {
+		if m.Author.ID == s.State.User.ID {
+			return
+		}
+
+		if b, ok := battles.Find(m.ChannelID); ok {
+			b.CountMessage()
+		}
+	})
 }
 
 func battleLobbyEmbed(b *battle.Battle, players []battle.Player, footer *discordgo.MessageEmbedFooter) *discordgo.MessageEmbed {

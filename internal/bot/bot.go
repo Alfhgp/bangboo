@@ -5,19 +5,18 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/bwmarrin/discordgo"
 
-	"github.com/alfhgp/bangboo/internal/commands"
+	"github.com/alfhgp/bangboo/internal/command"
 	"github.com/alfhgp/bangboo/internal/config"
 )
 
 type Bot struct {
-	session  *discordgo.Session
-	guildID  string
-	commands map[string]commands.Command
-	logger   *slog.Logger
+	session *discordgo.Session
+	guildID string
+	router  *command.Router
+	logger  *slog.Logger
 }
 
 func New(cfg config.Config, db *sql.DB, logger *slog.Logger) (*Bot, error) {
@@ -28,20 +27,19 @@ func New(cfg config.Config, db *sql.DB, logger *slog.Logger) (*Bot, error) {
 
 	session.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildMessages
 
-	b := &Bot{
-		session:  session,
-		guildID:  cfg.GuildID,
-		commands: make(map[string]commands.Command),
-		logger:   logger,
-	}
+	router := command.NewRouter(logger)
+	command.Register(router, db)
 
-	for _, cmd := range commands.All(db) {
-		b.commands[cmd.Definition.Name] = cmd
+	b := &Bot{
+		session: session,
+		guildID: cfg.GuildID,
+		router:  router,
+		logger:  logger,
 	}
 
 	session.AddHandler(b.onReady)
-	session.AddHandler(b.onInteractionCreate)
-	session.AddHandler(b.onMessageCreate)
+	session.AddHandler(router.HandleInteraction)
+	session.AddHandler(router.HandleMessage)
 
 	return b, nil
 }
@@ -68,10 +66,7 @@ func (b *Bot) Run(ctx context.Context) error {
 }
 
 func (b *Bot) registerCommands() error {
-	defs := make([]*discordgo.ApplicationCommand, 0, len(b.commands))
-	for _, cmd := range b.commands {
-		defs = append(defs, cmd.Definition)
-	}
+	defs := b.router.Definitions()
 
 	appID := b.session.State.User.ID
 	if _, err := b.session.ApplicationCommandBulkOverwrite(appID, b.guildID, defs); err != nil {
@@ -85,45 +80,4 @@ func (b *Bot) registerCommands() error {
 
 func (b *Bot) onReady(s *discordgo.Session, r *discordgo.Ready) {
 	b.logger.Info("logged in", "user", r.User.String())
-}
-
-func (b *Bot) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
-	for _, cmd := range b.commands {
-		if cmd.Message != nil {
-			cmd.Message(s, m)
-		}
-	}
-}
-
-func (b *Bot) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
-	var name string
-
-	switch i.Type {
-	case discordgo.InteractionApplicationCommand:
-		name = i.ApplicationCommandData().Name
-	case discordgo.InteractionMessageComponent:
-		name, _, _ = strings.Cut(i.MessageComponentData().CustomID, ":")
-	default:
-		return
-	}
-
-	cmd, ok := b.commands[name]
-	if !ok {
-		b.logger.Warn("unknown command", "name", name)
-		return
-	}
-
-	run := cmd.Run
-	if i.Type == discordgo.InteractionMessageComponent {
-		run = cmd.Component
-	}
-
-	if run == nil {
-		b.logger.Warn("command has no component handler", "name", name)
-		return
-	}
-
-	if err := run(s, i); err != nil {
-		b.logger.Error("command failed", "name", name, "err", err)
-	}
 }

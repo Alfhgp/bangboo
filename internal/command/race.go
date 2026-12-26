@@ -1,4 +1,4 @@
-package commands
+package command
 
 import (
 	"bytes"
@@ -31,30 +31,29 @@ const (
 	podiumTimeout        = 15 * time.Second
 )
 
-func raceCommand(races *games.Tracker[*race.Race], db *sql.DB) Command {
+func registerRace(router *Router, db *sql.DB) {
+	races := games.NewTracker[*race.Race]()
+
 	minRunners := float64(race.MinRunners)
 	minDistance := float64(1)
 
-	return Command{
-		Definition: &discordgo.ApplicationCommand{
-			Name:        "corrida",
-			Description: "Corra com animais e boa sorte!",
-			Contexts:    &[]discordgo.InteractionContextType{discordgo.InteractionContextGuild},
-			Options: []*discordgo.ApplicationCommandOption{
-				{
-					Name:        "jogadores",
-					Description: fmt.Sprintf("Limite de jogadores nesta partida (%d~%d)", race.MinRunners, race.MaxRunners),
-					Type:        discordgo.ApplicationCommandOptionInteger,
-					MinValue:    &minRunners,
-					MaxValue:    race.MaxRunners,
-				},
-				{
-					Name:        "distância",
-					Description: fmt.Sprintf("Distância a ser percorrida (1~%d)", race.MaxDistance),
-					Type:        discordgo.ApplicationCommandOptionInteger,
-					MinValue:    &minDistance,
-					MaxValue:    race.MaxDistance,
-				},
+	router.AddCommand(Command{
+		Name:        "corrida",
+		Description: "Corra com animais e boa sorte!",
+		Options: []*discordgo.ApplicationCommandOption{
+			{
+				Name:        "jogadores",
+				Description: fmt.Sprintf("Limite de jogadores nesta partida (%d~%d)", race.MinRunners, race.MaxRunners),
+				Type:        discordgo.ApplicationCommandOptionInteger,
+				MinValue:    &minRunners,
+				MaxValue:    race.MaxRunners,
+			},
+			{
+				Name:        "distância",
+				Description: fmt.Sprintf("Distância a ser percorrida (1~%d)", race.MaxDistance),
+				Type:        discordgo.ApplicationCommandOptionInteger,
+				MinValue:    &minDistance,
+				MaxValue:    race.MaxDistance,
 			},
 		},
 		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
@@ -204,7 +203,11 @@ func raceCommand(races *games.Tracker[*race.Race], db *sql.DB) Command {
 
 			return nil
 		},
-		Component: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
+	})
+
+	router.AddComponent(Component{
+		ID: "corrida",
+		Run: func(s *discordgo.Session, i *discordgo.InteractionCreate) error {
 			r, ok := races.Find(i.ChannelID)
 
 			_, id, _ := strings.Cut(i.MessageComponentData().CustomID, ":")
@@ -250,16 +253,17 @@ func raceCommand(races *games.Tracker[*race.Race], db *sql.DB) Command {
 				},
 			})
 		},
-		Message: func(s *discordgo.Session, m *discordgo.MessageCreate) {
-			if m.Author.ID == s.State.User.ID {
-				return
-			}
+	})
 
-			if r, ok := races.Find(m.ChannelID); ok {
-				r.CountMessage()
-			}
-		},
-	}
+	router.AddListener(func(s *discordgo.Session, m *discordgo.MessageCreate) {
+		if m.Author.ID == s.State.User.ID {
+			return
+		}
+
+		if r, ok := races.Find(m.ChannelID); ok {
+			r.CountMessage()
+		}
+	})
 }
 
 func raceLobbyEmbed(r *race.Race, runners []race.Runner, footer *discordgo.MessageEmbedFooter) *discordgo.MessageEmbed {
