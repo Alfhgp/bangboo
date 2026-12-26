@@ -1,6 +1,7 @@
 package battle
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -16,6 +17,7 @@ const (
 	LobbyIdleTime = time.Minute
 	StartDelay    = 3500 * time.Millisecond
 	RoundInterval = 4500 * time.Millisecond
+	ResultDelay   = 1500 * time.Millisecond
 	LogSize       = 25
 )
 
@@ -268,6 +270,24 @@ func (b *Battle) eliminate() string {
 	}
 
 	return b.fillPhrase(phrase, players)
+}
+
+func (b *Battle) Scoreboard() []Player {
+	scoreboard := b.Players()
+
+	slices.SortStableFunc(scoreboard, func(a, b Player) int {
+		if a.Alive != b.Alive {
+			if a.Alive {
+				return -1
+			}
+
+			return 1
+		}
+
+		return cmp.Compare(b.Kills, a.Kills)
+	})
+
+	return scoreboard
 }
 
 func (b *Battle) Log() []string {

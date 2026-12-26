@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bwmarrin/discordgo"
 
@@ -124,6 +125,21 @@ func battleRoyaleCommand(battles *games.Tracker[*battle.Battle]) Command {
 				if err != nil {
 					return fmt.Errorf("resend arena: %w", err)
 				}
+			}
+
+			if err := s.ChannelMessageDelete(i.ChannelID, arena.ID); err != nil && !discord.IsUnknownMessage(err) {
+				return fmt.Errorf("delete arena: %w", err)
+			}
+
+			time.Sleep(battle.ResultDelay)
+
+			if err := s.InteractionResponseDelete(i.Interaction); err != nil && !discord.IsUnknownMessage(err) {
+				return fmt.Errorf("delete lobby: %w", err)
+			}
+
+			_, err = s.ChannelMessageSendEmbed(i.ChannelID, battleResultEmbed(b))
+			if err != nil {
+				return fmt.Errorf("send result: %w", err)
 			}
 
 			return nil
@@ -279,6 +295,41 @@ func battleArenaEmbed(b *battle.Battle) *discordgo.MessageEmbed {
 
 	return &discordgo.MessageEmbed{
 		Description: fmt.Sprintf("%s\n\n-# %d %s - %d %s", log, alive, aliveLabel, dead, deadLabel),
+		Color:       0xFF6B00,
+	}
+}
+
+func battleResultEmbed(b *battle.Battle) *discordgo.MessageEmbed {
+	scoreboard := b.Scoreboard()
+
+	lines := make([]string, 0, len(scoreboard))
+	for _, player := range scoreboard {
+		killsLabel := "abates"
+		if player.Kills == 1 {
+			killsLabel = "abate"
+		}
+
+		icon := emoji.Elim
+		if player.Alive {
+			icon = emoji.Crown
+		}
+
+		lines = append(lines, fmt.Sprintf("%s <@%s> - %d %s", icon, player.UserID, player.Kills, killsLabel))
+	}
+
+	title := fmt.Sprintf("## %s <@%s> venceu o Battle Royale!", emoji.Crown, scoreboard[0].UserID)
+	summary := fmt.Sprintf("### Placar\n%s\n\n-# %d jogadores participaram desta partida.", strings.Join(lines, "\n"), len(scoreboard))
+
+	log := b.Log()
+	description := fmt.Sprintf("%s\n%s\n\n%s", title, strings.Join(log, "\n"), summary)
+
+	for utf8.RuneCountInString(description) > 4096 {
+		log = log[1:]
+		description = fmt.Sprintf("%s\n%s\n\n%s", title, strings.Join(log, "\n"), summary)
+	}
+
+	return &discordgo.MessageEmbed{
+		Description: description,
 		Color:       0xFF6B00,
 	}
 }
