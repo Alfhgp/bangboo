@@ -11,13 +11,23 @@ import (
 type Stat string
 
 const (
-	StatRaceWins   Stat = "race_wins"
-	StatBattleWins Stat = "battle_wins"
+	StatRaceWins      Stat = "race_wins"
+	StatRacePodiums   Stat = "race_podiums"
+	StatRaceMatches   Stat = "race_matches"
+	StatBattleWins    Stat = "battle_wins"
+	StatBattleKills   Stat = "battle_kills"
+	StatBattleDeaths  Stat = "battle_deaths"
+	StatBattleMatches Stat = "battle_matches"
 )
 
 var stats = []Stat{
 	StatRaceWins,
+	StatRacePodiums,
+	StatRaceMatches,
 	StatBattleWins,
+	StatBattleKills,
+	StatBattleDeaths,
+	StatBattleMatches,
 }
 
 var errUnknownStat = errors.New("database: unknown stat")

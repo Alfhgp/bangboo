@@ -34,6 +34,10 @@ func (c *Context) Param(name string) string {
 	return c.params[name]
 }
 
+func (c *Context) Values() []string {
+	return c.MessageComponentData().Values
+}
+
 func (c *Context) option(name string) *discordgo.ApplicationCommandInteractionDataOption {
 	for _, opt := range c.ApplicationCommandData().Options {
 		if opt.Name == name {

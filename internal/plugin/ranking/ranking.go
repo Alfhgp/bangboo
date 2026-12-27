@@ -16,16 +16,84 @@ import (
 const pageSize = 10
 
 var Plugin = &bangboo.Plugin{
-	Name:     "ranking",
-	Commands: []*bangboo.Command{rankingCommand},
+	Name:       "ranking",
+	Commands:   []*bangboo.Command{rankingCommand},
+	Components: []*bangboo.Component{statSelect},
 }
 
-var games = map[string]struct {
-	name string
-	stat database.Stat
-}{
-	"race":         {name: "Corrida", stat: database.StatRaceWins},
-	"battleroyale": {name: "Battle Royale", stat: database.StatBattleWins},
+type stat struct {
+	id       database.Stat
+	icon     emoji.Emoji
+	label    string
+	singular string
+	plural   string
+}
+
+type game struct {
+	name  string
+	stats []stat
+}
+
+var games = map[string]game{
+	"race": {
+		name: "Corrida",
+		stats: []stat{
+			{
+				id:       database.StatRaceWins,
+				icon:     emoji.Win,
+				label:    "Vitórias",
+				singular: "vitória",
+				plural:   "vitórias",
+			},
+			{
+				id:       database.StatRacePodiums,
+				icon:     emoji.Podium,
+				label:    "Pódios",
+				singular: "pódio",
+				plural:   "pódios",
+			},
+			{
+				id:       database.StatRaceMatches,
+				icon:     emoji.Flag,
+				label:    "Partidas",
+				singular: "partida",
+				plural:   "partidas",
+			},
+		},
+	},
+	"battleroyale": {
+		name: "Battle Royale",
+		stats: []stat{
+			{
+				id:       database.StatBattleWins,
+				icon:     emoji.Win,
+				label:    "Vitórias",
+				singular: "vitória",
+				plural:   "vitórias",
+			},
+			{
+				id:       database.StatBattleKills,
+				icon:     emoji.Sword,
+				label:    "Abates",
+				singular: "abate",
+				plural:   "abates",
+			},
+			{
+				id:       database.StatBattleDeaths,
+				icon:     emoji.Elim,
+				label:    "Mortes",
+				singular: "morte",
+				plural:   "mortes",
+			},
+			{
+				id:       database.StatBattleMatches,
+				icon:     emoji.Swords,
+				label:    "Partidas",
+				singular: "partida",
+				plural:   "partidas",
+			},
+		},
+	},
 }
 
 var rankingCommand = &bangboo.Command{
@@ -45,32 +113,71 @@ var rankingCommand = &bangboo.Command{
 	},
 	BotPermissions: discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionEmbedLinks,
 	Run: func(c *bangboo.Context) error {
-		game, ok := games[c.String("jogo", "")]
+		g, ok := games[c.String("jogo", "")]
 		if !ok {
 			return fmt.Errorf("unknown game %q", c.String("jogo", ""))
 		}
 
-		entries, err := database.TopMembers(context.Background(), c.DB, game.stat, pageSize)
+		response, err := rankingResponse(c, g, g.stats[0])
 		if err != nil {
-			return fmt.Errorf("load ranking: %w", err)
+			return err
 		}
 
-		return c.Reply(bangboo.Response{
-			Embeds: []*discordgo.MessageEmbed{rankingEmbed(game.name, entries)},
-		})
+		return c.Reply(response)
 	},
 }
 
-func rankingEmbed(game string, entries []database.RankingEntry) *discordgo.MessageEmbed {
-	list := "Ninguém venceu ainda."
+var statSelect = &bangboo.Component{
+	ID: "/ranking/stat",
+	Run: func(c *bangboo.Context) error {
+		g, s, ok := findStat(database.Stat(c.Values()[0]))
+		if !ok {
+			return fmt.Errorf("unknown stat %q", c.Values()[0])
+		}
+
+		response, err := rankingResponse(c, g, s)
+		if err != nil {
+			return err
+		}
+
+		return c.Update(response)
+	},
+}
+
+func findStat(id database.Stat) (game, stat, bool) {
+	for _, g := range games {
+		for _, s := range g.stats {
+			if s.id == id {
+				return g, s, true
+			}
+		}
+	}
+
+	return game{}, stat{}, false
+}
+
+func rankingResponse(c *bangboo.Context, g game, s stat) (bangboo.Response, error) {
+	entries, err := database.TopMembers(context.Background(), c.DB, s.id, pageSize)
+	if err != nil {
+		return bangboo.Response{}, fmt.Errorf("load ranking: %w", err)
+	}
+
+	return bangboo.Response{
+		Embeds:     []*discordgo.MessageEmbed{rankingEmbed(g, s, entries)},
+		Components: rankingComponents(g, s),
+	}, nil
+}
+
+func rankingEmbed(g game, s stat, entries []database.RankingEntry) *discordgo.MessageEmbed {
+	list := "Ninguém aparece neste ranking ainda."
 
 	if len(entries) > 0 {
 		lines := make([]string, 0, len(entries))
 
 		for i, entry := range entries {
-			label := "vitórias"
+			label := s.plural
 			if entry.Value == 1 {
-				label = "vitória"
+				label = s.singular
 			}
 
 			lines = append(lines, fmt.Sprintf("**#%d** <@%s> - %d %s", i+1, entry.MemberID, entry.Value, label))
@@ -80,8 +187,32 @@ func rankingEmbed(game string, entries []database.RankingEntry) *discordgo.Messa
 	}
 
 	return &discordgo.MessageEmbed{
-		Title:       fmt.Sprintf("%s Ranking: %s - Vitórias", emoji.Podium, game),
+		Title:       fmt.Sprintf("%s Ranking: %s - %s", emoji.Podium, g.name, s.label),
 		Description: list,
 		Color:       discord.EmbedColor,
+	}
+}
+
+func rankingComponents(g game, current stat) []discordgo.MessageComponent {
+	options := make([]discordgo.SelectMenuOption, 0, len(g.stats))
+	for _, s := range g.stats {
+		options = append(options, discordgo.SelectMenuOption{
+			Label:   s.label,
+			Value:   string(s.id),
+			Emoji:   s.icon.Component(),
+			Default: s.id == current.id,
+		})
+	}
+
+	return []discordgo.MessageComponent{
+		discordgo.ActionsRow{
+			Components: []discordgo.MessageComponent{
+				discordgo.SelectMenu{
+					MenuType: discordgo.StringSelectMenu,
+					CustomID: "/ranking/stat",
+					Options:  options,
+				},
+			},
+		},
 	}
 }
