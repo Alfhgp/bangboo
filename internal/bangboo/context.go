@@ -53,6 +53,15 @@ func (c *Context) Int(name string, fallback int) int {
 	return int(opt.IntValue())
 }
 
+func (c *Context) String(name, fallback string) string {
+	opt := c.option(name)
+	if opt == nil {
+		return fallback
+	}
+
+	return opt.StringValue()
+}
+
 func (c *Context) Reply(r Response) error {
 	if c.hasResponded {
 		_, err := c.Session.FollowupMessageCreate(c.Interaction, true, &discordgo.WebhookParams{

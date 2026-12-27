@@ -23,6 +23,7 @@ var (
 	Sword  = Emoji{Name: "sword", ID: "1586030123365179532"}
 	Crown  = Emoji{Name: "crown", ID: "1586143829617021129"}
 	Elim   = Emoji{Name: "elim", ID: "1586143856968204329"}
+	Podium = Emoji{Name: "podium", ID: "1586796441509044344"}
 )
 
 func (e Emoji) String() string {
