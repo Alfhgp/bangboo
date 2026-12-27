@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	_ "image/gif"
+	_ "image/png"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -11,10 +13,12 @@ import (
 	"syscall"
 
 	"github.com/joho/godotenv"
+	_ "github.com/mattn/go-sqlite3"
 
-	"github.com/alfhgp/bangboo/internal/bot"
+	"github.com/alfhgp/bangboo/internal/bangboo"
 	"github.com/alfhgp/bangboo/internal/config"
 	"github.com/alfhgp/bangboo/internal/database"
+	"github.com/alfhgp/bangboo/internal/plugin"
 )
 
 func main() {
@@ -49,8 +53,16 @@ func run(logger *slog.Logger) error {
 		}
 	}()
 
-	b, err := bot.New(cfg, db, logger)
+	if err := database.Migrate(ctx, db); err != nil {
+		return fmt.Errorf("migrate database: %w", err)
+	}
+
+	b, err := bangboo.New(cfg, db, logger)
 	if err != nil {
+		return err
+	}
+
+	if err := b.Use(plugin.All()...); err != nil {
 		return err
 	}
 

@@ -1,4 +1,4 @@
-package battle
+package battleroyale
 
 var killPhrases = []string{
 	"{player} foi morto em um duelo contra {player1}.",

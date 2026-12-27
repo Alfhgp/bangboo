@@ -1,11 +1,11 @@
-package games
+package bangboo
 
 import (
 	"errors"
 	"sync"
 )
 
-var ErrAlreadyRunning = errors.New("games: a game is already running in this channel")
+var errAlreadyRunning = errors.New("bangboo: a game is already running in this channel")
 
 type Tracker[T any] struct {
 	mu    sync.Mutex
@@ -23,7 +23,7 @@ func (t *Tracker[T]) Add(channelID string, game T) error {
 	defer t.mu.Unlock()
 
 	if _, ok := t.games[channelID]; ok {
-		return ErrAlreadyRunning
+		return errAlreadyRunning
 	}
 
 	t.games[channelID] = game

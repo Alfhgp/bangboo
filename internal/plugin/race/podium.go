@@ -1,4 +1,4 @@
-package podium
+package race
 
 import (
 	"bytes"
@@ -26,7 +26,7 @@ var (
 	scoreColor = color.NRGBA{R: 0xFF, G: 0x6B, B: 0x00, A: 0xCC}
 )
 
-type Place struct {
+type podiumPlace struct {
 	Name   string
 	Score  string
 	Avatar image.Image
@@ -45,10 +45,10 @@ var spots = []spot{
 	{center: image.Pt(632*scale, 280*scale), radius: 54 * scale, nameY: 378 * scale, scoreY: 410 * scale},
 }
 
-func Render(places []Place) ([]byte, error) {
+func renderPodium(places []podiumPlace) ([]byte, error) {
 	background, err := png.Decode(bytes.NewReader(assets.Podium))
 	if err != nil {
-		return nil, fmt.Errorf("podium: decode background: %w", err)
+		return nil, fmt.Errorf("decode background: %w", err)
 	}
 
 	nameFace, err := newFace(assets.InterExtraBold, 30*scale)
@@ -74,7 +74,7 @@ func Render(places []Place) ([]byte, error) {
 
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, canvas); err != nil {
-		return nil, fmt.Errorf("podium: encode: %w", err)
+		return nil, fmt.Errorf("encode: %w", err)
 	}
 
 	return buf.Bytes(), nil
@@ -83,12 +83,12 @@ func Render(places []Place) ([]byte, error) {
 func newFace(data []byte, size float64) (font.Face, error) {
 	f, err := opentype.Parse(data)
 	if err != nil {
-		return nil, fmt.Errorf("podium: parse font: %w", err)
+		return nil, fmt.Errorf("parse font: %w", err)
 	}
 
 	face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingFull})
 	if err != nil {
-		return nil, fmt.Errorf("podium: create font face: %w", err)
+		return nil, fmt.Errorf("create font face: %w", err)
 	}
 
 	return face, nil

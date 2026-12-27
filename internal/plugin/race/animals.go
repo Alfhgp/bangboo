@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-const animalsPerRace = MaxRunners
+const animalsPerRace = maxRunners
 
 var animals = strings.Fields(`
 	🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐻‍❄️ 🙈 🐵 🐸 🐷 🐮 🦁 🐯 🐨 🐒 🙉 🐔 🐧 🐦 🐤 🐴 🐗

@@ -1,4 +1,4 @@
-package command
+package bangboo
 
 import (
 	"fmt"
@@ -24,7 +24,7 @@ func missingPermissions(have, want int64) int64 {
 }
 
 func describePermissions(permissions int64) string {
-	var names []string
+	names := []string{}
 
 	for permissions != 0 {
 		bit := int64(1) << bits.TrailingZeros64(uint64(permissions))

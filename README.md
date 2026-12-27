@@ -13,6 +13,7 @@ Copie o `.env.example` para `.env` e preencha:
 
 - `DISCORD_TOKEN`: token do bot (obrigatório)
 - `DISCORD_GUILD_ID`: servidor onde os comandos são registrados
+- `DATABASE_PATH`: arquivo do banco SQLite (padrão: `bangboo.db`)
 
 ### Build
 

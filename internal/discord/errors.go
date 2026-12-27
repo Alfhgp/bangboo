@@ -7,6 +7,7 @@ import (
 )
 
 func IsUnknownMessage(err error) bool {
-	var restErr *discordgo.RESTError
-	return errors.As(err, &restErr) && restErr.Message != nil && restErr.Message.Code == discordgo.ErrCodeUnknownMessage
+	restErr, ok := errors.AsType[*discordgo.RESTError](err)
+
+	return ok && restErr.Message != nil && restErr.Message.Code == discordgo.ErrCodeUnknownMessage
 }

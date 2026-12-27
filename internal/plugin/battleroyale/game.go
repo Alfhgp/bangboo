@@ -1,8 +1,7 @@
-package battle
+package battleroyale
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -12,13 +11,13 @@ import (
 )
 
 const (
-	MinPlayers    = 5
-	MaxPlayers    = 30
-	LobbyIdleTime = time.Minute
-	StartDelay    = 3500 * time.Millisecond
-	RoundInterval = 4500 * time.Millisecond
-	ResultDelay   = 1500 * time.Millisecond
-	LogSize       = 25
+	minPlayers    = 5
+	maxPlayers    = 30
+	lobbyIdleTime = time.Minute
+	startDelay    = 3500 * time.Millisecond
+	roundInterval = 4500 * time.Millisecond
+	resultDelay   = 1500 * time.Millisecond
+	logSize       = 25
 )
 
 const (
@@ -32,20 +31,15 @@ const (
 
 const fallbackKillPhrase = "{player} foi eliminado."
 
-var (
-	ErrLocked           = errors.New("battle: lobby is locked")
-	ErrNotHost          = errors.New("battle: only the host can do this")
-	ErrNotEnoughPlayers = errors.New("battle: not enough players")
-)
-
-type Outcome int
+type outcome int
 
 const (
-	Started Outcome = iota
-	Cancelled
+	outcomeUnknown outcome = iota
+	outcomeStarted
+	outcomeCancelled
 )
 
-type Options struct {
+type options struct {
 	ID        string
 	ChannelID string
 	HostID    string
@@ -53,14 +47,13 @@ type Options struct {
 	GuildName string
 }
 
-type Player struct {
-	UserID   string
-	Username string
-	Alive    bool
-	Kills    int
+type player struct {
+	UserID  string
+	IsAlive bool
+	Kills   int
 }
 
-type Battle struct {
+type battle struct {
 	ID        string
 	ChannelID string
 	HostID    string
@@ -68,10 +61,10 @@ type Battle struct {
 	GuildName string
 
 	mu          sync.Mutex
-	players     []Player
+	players     []player
 	startsAt    time.Time
-	locked      bool
-	outcome     chan Outcome
+	isLocked    bool
+	outcome     chan outcome
 	log         []string
 	usedPhrases map[string]bool
 	events      int
@@ -79,78 +72,64 @@ type Battle struct {
 	messages    int
 }
 
-func New(opts Options) *Battle {
-	return &Battle{
+func newBattle(opts options) *battle {
+	return &battle{
 		ID:          opts.ID,
 		ChannelID:   opts.ChannelID,
 		HostID:      opts.HostID,
 		BotName:     opts.BotName,
 		GuildName:   opts.GuildName,
-		startsAt:    time.Now().Add(LobbyIdleTime),
-		outcome:     make(chan Outcome, 1),
+		startsAt:    time.Now().Add(lobbyIdleTime),
+		outcome:     make(chan outcome, 1),
 		usedPhrases: make(map[string]bool),
 	}
 }
 
-func (b *Battle) Toggle(userID, username string) error {
+func (b *battle) Toggle(userID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	if b.locked {
-		return ErrLocked
+	if b.isLocked {
+		return
 	}
 
-	b.startsAt = time.Now().Add(LobbyIdleTime)
+	b.startsAt = time.Now().Add(lobbyIdleTime)
 
-	i := slices.IndexFunc(b.players, func(player Player) bool {
+	i := slices.IndexFunc(b.players, func(player player) bool {
 		return player.UserID == userID
 	})
 
 	if i >= 0 {
 		b.players = slices.Delete(b.players, i, i+1)
-		return nil
+		return
 	}
 
-	b.players = append(b.players, Player{UserID: userID, Username: username, Alive: true})
+	b.players = append(b.players, player{UserID: userID, IsAlive: true})
 
-	if len(b.players) >= MaxPlayers {
-		b.settle(Started)
+	if len(b.players) >= maxPlayers {
+		b.settle(outcomeStarted)
 	}
-
-	return nil
 }
 
-func (b *Battle) Start(userID string) error {
+func (b *battle) Start(userID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	if userID != b.HostID {
-		return ErrNotHost
+	if userID == b.HostID && len(b.players) >= minPlayers {
+		b.settle(outcomeStarted)
 	}
-
-	if len(b.players) < MinPlayers {
-		return ErrNotEnoughPlayers
-	}
-
-	b.settle(Started)
-
-	return nil
 }
 
-func (b *Battle) Cancel(userID string) error {
+func (b *battle) Cancel(userID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	if userID != b.HostID {
-		return ErrNotHost
+	if userID == b.HostID {
+		b.settle(outcomeCancelled)
 	}
-
-	b.settle(Cancelled)
-
-	return nil
 }
 
-func (b *Battle) Wait() Outcome {
+func (b *battle) Wait() outcome {
 	for {
 		select {
 		case outcome := <-b.outcome:
@@ -163,7 +142,7 @@ func (b *Battle) Wait() Outcome {
 				continue
 			}
 
-			b.settle(Started)
+			b.settle(outcomeStarted)
 			b.mu.Unlock()
 
 			return <-b.outcome
@@ -171,21 +150,21 @@ func (b *Battle) Wait() Outcome {
 	}
 }
 
-func (b *Battle) Players() []Player {
+func (b *battle) Players() []player {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	return slices.Clone(b.players)
 }
 
-func (b *Battle) StartsAt() time.Time {
+func (b *battle) StartsAt() time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	return b.startsAt
 }
 
-func (b *Battle) Round() {
+func (b *battle) Round() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -202,17 +181,18 @@ func (b *Battle) Round() {
 	b.log = append(b.log, b.eliminate())
 }
 
-func (b *Battle) Finished() bool {
+func (b *battle) Finished() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	return len(b.indexes(true)) <= 1
 }
 
-func (b *Battle) event() (string, bool) {
+func (b *battle) event() (string, bool) {
 	alive := b.indexes(true)
 
-	if len(alive) < minAliveForEvent || b.events >= maxEvents || rand.Float64() >= eventChance {
+	canHappen := len(alive) >= minAliveForEvent && b.events < maxEvents
+	if !canHappen || rand.Float64() >= eventChance {
 		return "", false
 	}
 
@@ -227,7 +207,7 @@ func (b *Battle) event() (string, bool) {
 		alive[i], alive[j] = alive[j], alive[i]
 	})
 
-	players := make([]Player, 0, len(alive))
+	players := make([]player, 0, len(alive))
 	for _, i := range alive {
 		players = append(players, b.players[i])
 	}
@@ -235,32 +215,33 @@ func (b *Battle) event() (string, bool) {
 	return b.fillPhrase(phrase, players), true
 }
 
-func (b *Battle) respawn() (string, bool) {
+func (b *battle) respawn() (string, bool) {
 	dead := b.indexes(false)
 
-	if len(dead) < minDeadForRespawn || b.respawns >= maxRespawns || rand.Float64() >= respawnChance {
+	canHappen := len(dead) >= minDeadForRespawn && b.respawns < maxRespawns
+	if !canHappen || rand.Float64() >= respawnChance {
 		return "", false
 	}
 
 	revived := dead[rand.IntN(len(dead))]
-	b.players[revived].Alive = true
+	b.players[revived].IsAlive = true
 	b.respawns++
 
-	return b.fillPhrase(respawnPhrase, []Player{b.players[revived]}), true
+	return b.fillPhrase(respawnPhrase, []player{b.players[revived]}), true
 }
 
-func (b *Battle) eliminate() string {
+func (b *battle) eliminate() string {
 	alive := b.indexes(true)
 
 	victim := alive[rand.IntN(len(alive))]
-	b.players[victim].Alive = false
+	b.players[victim].IsAlive = false
 
 	phrase := b.drawPhrase(killPhrases)
 	if phrase == "" {
 		phrase = fallbackKillPhrase
 	}
 
-	players := []Player{b.players[victim]}
+	players := []player{b.players[victim]}
 
 	if strings.Contains(phrase, "{player1}") {
 		alive = b.indexes(true)
@@ -272,12 +253,12 @@ func (b *Battle) eliminate() string {
 	return b.fillPhrase(phrase, players)
 }
 
-func (b *Battle) Scoreboard() []Player {
+func (b *battle) Scoreboard() []player {
 	scoreboard := b.Players()
 
-	slices.SortStableFunc(scoreboard, func(a, b Player) int {
-		if a.Alive != b.Alive {
-			if a.Alive {
+	slices.SortStableFunc(scoreboard, func(a, b player) int {
+		if a.IsAlive != b.IsAlive {
+			if a.IsAlive {
 				return -1
 			}
 
@@ -290,54 +271,54 @@ func (b *Battle) Scoreboard() []Player {
 	return scoreboard
 }
 
-func (b *Battle) Log() []string {
+func (b *battle) Log() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	return slices.Clone(b.log[max(0, len(b.log)-LogSize):])
+	return slices.Clone(b.log[max(0, len(b.log)-logSize):])
 }
 
-func (b *Battle) CountMessage() {
+func (b *battle) CountMessage() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	b.messages++
 }
 
-func (b *Battle) Messages() int {
+func (b *battle) Messages() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	return b.messages
 }
 
-func (b *Battle) ResetMessages() {
+func (b *battle) ResetMessages() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	b.messages = 0
 }
 
-func (b *Battle) Locked() bool {
+func (b *battle) IsLocked() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	return b.locked
+	return b.isLocked
 }
 
-func (b *Battle) settle(outcome Outcome) {
-	if b.locked {
+func (b *battle) settle(outcome outcome) {
+	if b.isLocked {
 		return
 	}
 
-	b.locked = true
+	b.isLocked = true
 	b.outcome <- outcome
 }
 
-func (b *Battle) indexes(alive bool) []int {
+func (b *battle) indexes(alive bool) []int {
 	indexes := make([]int, 0, len(b.players))
 	for i, player := range b.players {
-		if player.Alive == alive {
+		if player.IsAlive == alive {
 			indexes = append(indexes, i)
 		}
 	}
@@ -345,7 +326,7 @@ func (b *Battle) indexes(alive bool) []int {
 	return indexes
 }
 
-func (b *Battle) drawPhrase(phrases []string) string {
+func (b *battle) drawPhrase(phrases []string) string {
 	unused := slices.DeleteFunc(slices.Clone(phrases), func(phrase string) bool {
 		return b.usedPhrases[phrase]
 	})
@@ -360,7 +341,7 @@ func (b *Battle) drawPhrase(phrases []string) string {
 	return phrase
 }
 
-func (b *Battle) fillPhrase(phrase string, players []Player) string {
+func (b *battle) fillPhrase(phrase string, players []player) string {
 	placeholders := []string{"{player}", "{player1}", "{player2}", "{player3}"}
 
 	for i, placeholder := range placeholders[:min(len(placeholders), len(players))] {

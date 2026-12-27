@@ -5,7 +5,7 @@ import (
 	"os"
 )
 
-var ErrMissingToken = errors.New("config: DISCORD_TOKEN is not set")
+var errMissingToken = errors.New("config: DISCORD_TOKEN is not set")
 
 type Config struct {
 	Token        string
@@ -25,7 +25,7 @@ func Load() (Config, error) {
 	}
 
 	if cfg.Token == "" {
-		return Config{}, ErrMissingToken
+		return Config{}, errMissingToken
 	}
 
 	return cfg, nil

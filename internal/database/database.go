@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 
-	_ "github.com/mattn/go-sqlite3"
 	"github.com/pressly/goose/v3"
 )
 
@@ -20,34 +19,26 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 
 	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("database: open: %w", err)
+		return nil, fmt.Errorf("open: %w", err)
 	}
 
 	if err := db.PingContext(ctx); err != nil {
-		return nil, errors.Join(fmt.Errorf("database: ping: %w", err), db.Close())
-	}
-
-	if err := migrate(ctx, db); err != nil {
-		return nil, errors.Join(err, db.Close())
+		return nil, errors.Join(fmt.Errorf("ping: %w", err), db.Close())
 	}
 
 	return db, nil
 }
 
-func migrate(ctx context.Context, db *sql.DB) error {
-	dir, err := fs.Sub(migrations, "migrations")
+func Migrate(ctx context.Context, db *sql.DB) error {
+	fsys, err := fs.Sub(migrations, "migrations")
 	if err != nil {
-		return fmt.Errorf("database: migrations dir: %w", err)
+		return err
 	}
 
-	provider, err := goose.NewProvider(goose.DialectSQLite3, db, dir)
-	if err != nil {
-		return fmt.Errorf("database: create migration provider: %w", err)
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, fsys)
+	if err == nil {
+		_, err = provider.Up(ctx)
 	}
 
-	if _, err := provider.Up(ctx); err != nil {
-		return fmt.Errorf("database: migrate: %w", err)
-	}
-
-	return nil
+	return err
 }
