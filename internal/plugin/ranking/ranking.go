@@ -130,6 +130,13 @@ var rankingCommand = &bangboo.Command{
 var statSelect = &bangboo.Component{
 	ID: "/ranking/stat",
 	Run: func(c *bangboo.Context) error {
+		command := c.Message.InteractionMetadata
+
+		isAuthor := command != nil && command.User.ID == c.Member.User.ID
+		if !isAuthor {
+			return c.Ack()
+		}
+
 		g, s, ok := findStat(database.Stat(c.Values()[0]))
 		if !ok {
 			return fmt.Errorf("unknown stat %q", c.Values()[0])
