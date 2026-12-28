@@ -2,6 +2,7 @@ package battleroyale
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -15,7 +16,12 @@ import (
 	"github.com/alfhgp/bangboo/internal/discord/emoji"
 )
 
-const messagesBeforeResend = 7
+const (
+	messagesBeforeResend = 7
+	maxEmbedDescription  = 4096
+	commandCooldown      = 15 * time.Second
+	saveTimeout          = 10 * time.Second
+)
 
 var Plugin = &bangboo.Plugin{
 	Name:       "battleroyale",
@@ -30,10 +36,11 @@ var battleRoyaleCommand = &bangboo.Command{
 	Name:           "battleroyale",
 	Description:    "Entre na Arena e lute por sua vida!",
 	BotPermissions: discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionEmbedLinks,
+	Cooldown:       commandCooldown,
 	Run: func(c *bangboo.Context) error {
-		guild, err := c.Session.State.Guild(c.GuildID)
+		guild, err := findGuild(c)
 		if err != nil {
-			return fmt.Errorf("find guild: %w", err)
+			return err
 		}
 
 		b := newBattle(options{
@@ -62,7 +69,11 @@ var battleRoyaleCommand = &bangboo.Command{
 			return fmt.Errorf("send lobby: %w", err)
 		}
 
-		outcome := b.Wait()
+		outcome, err := b.Wait(c.Ctx)
+		if err != nil {
+			return interrupt(c, "")
+		}
+
 		players := b.Players()
 
 		if outcome == outcomeCancelled || len(players) < minPlayers {
@@ -102,7 +113,10 @@ var battleRoyaleCommand = &bangboo.Command{
 		delay := startDelay
 
 		for !b.Finished() {
-			time.Sleep(delay)
+			if err := bangboo.Sleep(c.Ctx, delay); err != nil {
+				return interrupt(c, arena.ID)
+			}
+
 			delay = roundInterval
 
 			b.Round()
@@ -136,24 +150,66 @@ var battleRoyaleCommand = &bangboo.Command{
 			return fmt.Errorf("delete arena: %w", err)
 		}
 
-		time.Sleep(resultDelay)
+		if err := bangboo.Sleep(c.Ctx, resultDelay); err != nil {
+			c.Logger.Info("skip result delay", "err", err)
+		}
 
 		if err := c.Delete(); err != nil && !discord.IsUnknownMessage(err) {
 			return fmt.Errorf("delete lobby: %w", err)
 		}
 
-		err = database.SaveBattle(context.Background(), c.DB, b.ChannelID, b.HostID, results(b.Scoreboard()))
-		if err != nil {
-			return fmt.Errorf("save battle: %w", err)
+		saveErr := save(c, b)
+
+		if _, err := c.Session.ChannelMessageSendEmbed(c.ChannelID, resultEmbed(b)); err != nil {
+			return errors.Join(saveErr, fmt.Errorf("send result: %w", err))
 		}
 
-		_, err = c.Session.ChannelMessageSendEmbed(c.ChannelID, resultEmbed(b))
-		if err != nil {
-			return fmt.Errorf("send result: %w", err)
-		}
-
-		return nil
+		return saveErr
 	},
+}
+
+func findGuild(c *bangboo.Context) (*discordgo.Guild, error) {
+	if guild, err := c.Session.State.Guild(c.GuildID); err == nil {
+		return guild, nil
+	}
+
+	guild, err := c.Session.Guild(c.GuildID, discordgo.WithContext(c.Ctx))
+	if err != nil {
+		return nil, fmt.Errorf("fetch guild: %w", err)
+	}
+
+	return guild, nil
+}
+
+func save(c *bangboo.Context, b *battle) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Ctx), saveTimeout)
+	defer cancel()
+
+	if err := database.SaveBattle(ctx, c.DB, b.ChannelID, b.HostID, results(b.Scoreboard())); err != nil {
+		return fmt.Errorf("save battle: %w", err)
+	}
+
+	return nil
+}
+
+func interrupt(c *bangboo.Context, arenaID string) error {
+	if arenaID != "" {
+		if err := c.Session.ChannelMessageDelete(c.ChannelID, arenaID); err != nil && !discord.IsUnknownMessage(err) {
+			c.Logger.Warn("delete arena", "err", err)
+		}
+	}
+
+	if err := c.Delete(); err != nil && !discord.IsUnknownMessage(err) {
+		c.Logger.Warn("delete lobby", "err", err)
+	}
+
+	content := fmt.Sprintf("%s O Battle Royale foi interrompido porque precisei reiniciar. Desculpe!", emoji.Alert)
+
+	if _, err := c.Session.ChannelMessageSend(c.ChannelID, content); err != nil {
+		return fmt.Errorf("send interruption: %w", err)
+	}
+
+	return nil
 }
 
 var joinButton = &bangboo.Component{
@@ -203,7 +259,8 @@ var cancelButton = &bangboo.Component{
 }
 
 func countMessages(s *discordgo.Session, m *discordgo.MessageCreate) {
-	if m.Author.ID == s.State.User.ID {
+	hasAuthor := m.Author != nil && s.State.User != nil
+	if !hasAuthor || m.Author.ID == s.State.User.ID {
 		return
 	}
 
@@ -377,7 +434,7 @@ func resultEmbed(b *battle) *discordgo.MessageEmbed {
 	log := b.Log()
 	description := fmt.Sprintf("%s\n%s\n\n%s", title, strings.Join(log, "\n"), summary)
 
-	for utf8.RuneCountInString(description) > 4096 {
+	for len(log) > 0 && utf8.RuneCountInString(description) > maxEmbedDescription {
 		log = log[1:]
 		description = fmt.Sprintf("%s\n%s\n\n%s", title, strings.Join(log, "\n"), summary)
 	}

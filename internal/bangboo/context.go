@@ -1,7 +1,9 @@
 package bangboo
 
 import (
+	"context"
 	"database/sql"
+	"log/slog"
 
 	"github.com/bwmarrin/discordgo"
 )
@@ -25,6 +27,8 @@ type Context struct {
 	*discordgo.InteractionCreate
 	Session *discordgo.Session
 	DB      *sql.DB
+	Ctx     context.Context
+	Logger  *slog.Logger
 
 	params       map[string]string
 	hasResponded bool
@@ -36,6 +40,10 @@ func (c *Context) Param(name string) string {
 
 func (c *Context) Values() []string {
 	return c.MessageComponentData().Values
+}
+
+func (c *Context) UserID() string {
+	return c.Member.User.ID
 }
 
 func (c *Context) option(name string) *discordgo.ApplicationCommandInteractionDataOption {

@@ -7,12 +7,16 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"sync"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 
 	"github.com/alfhgp/bangboo/internal/config"
 	"github.com/alfhgp/bangboo/internal/discord/emoji"
 )
+
+const shutdownTimeout = 20 * time.Second
 
 var errCommandRegistered = errors.New("bangboo: command is already registered")
 
@@ -24,6 +28,12 @@ type Bot struct {
 	commands   map[string]*Command
 	defs       []*discordgo.ApplicationCommand
 	components *router
+	cooldowns  *cooldowns
+
+	mu       sync.Mutex
+	ctx      context.Context
+	isClosed bool
+	handlers sync.WaitGroup
 }
 
 func New(cfg config.Config, db *sql.DB, logger *slog.Logger) (*Bot, error) {
@@ -41,6 +51,7 @@ func New(cfg config.Config, db *sql.DB, logger *slog.Logger) (*Bot, error) {
 		logger:     logger,
 		commands:   make(map[string]*Command),
 		components: newRouter(),
+		cooldowns:  newCooldowns(),
 	}
 
 	session.AddHandler(b.onReady)
@@ -85,6 +96,10 @@ func (b *Bot) load(p *Plugin) error {
 }
 
 func (b *Bot) Run(ctx context.Context) error {
+	b.mu.Lock()
+	b.ctx = ctx
+	b.mu.Unlock()
+
 	if err := b.session.Open(); err != nil {
 		return fmt.Errorf("open session: %w", err)
 	}
@@ -104,49 +119,126 @@ func (b *Bot) Run(ctx context.Context) error {
 	<-ctx.Done()
 	b.logger.Info("shutting down")
 
+	b.drain()
+
 	return nil
 }
 
-func (b *Bot) onReady(s *discordgo.Session, r *discordgo.Ready) {
+func (b *Bot) drain() {
+	b.mu.Lock()
+	b.isClosed = true
+	b.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		b.handlers.Wait()
+		close(done)
+	}()
+
+	timer := time.NewTimer(shutdownTimeout)
+	defer timer.Stop()
+
+	select {
+	case <-done:
+	case <-timer.C:
+		b.logger.Warn("handlers still running after shutdown timeout")
+	}
+}
+
+func (b *Bot) begin() (context.Context, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if b.ctx == nil || b.isClosed {
+		return nil, false
+	}
+
+	b.handlers.Add(1)
+
+	return b.ctx, true
+}
+
+func (b *Bot) onReady(_ *discordgo.Session, r *discordgo.Ready) {
 	b.logger.Info("logged in", "user", r.User.String())
 }
 
 func (b *Bot) onInteraction(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	isGuildMember := i.GuildID != "" && i.Member != nil && i.Member.User != nil
+	if !isGuildMember {
+		return
+	}
+
+	ctx, ok := b.begin()
+	if !ok {
+		reply(&Context{InteractionCreate: i, Session: s, Logger: b.logger}, shuttingDownResponse())
+		return
+	}
+	defer b.handlers.Done()
+
+	c := &Context{
+		InteractionCreate: i,
+		Session:           s,
+		DB:                b.db,
+		Ctx:               ctx,
+		Logger: b.logger.With(
+			"guild", i.GuildID,
+			"channel", i.ChannelID,
+			"user", i.Member.User.ID,
+		),
+	}
+
 	switch i.Type {
 	case discordgo.InteractionApplicationCommand:
-		cmd, ok := b.commands[i.ApplicationCommandData().Name]
-		if !ok {
-			return
-		}
-
-		c := &Context{InteractionCreate: i, Session: s, DB: b.db}
-
-		if missing := missingPermissions(i.AppPermissions, cmd.BotPermissions); missing != 0 {
-			content := fmt.Sprintf(
-				"%s Preciso das permissões de %s aqui para usar este comando.",
-				emoji.Perm,
-				describePermissions(missing),
-			)
-
-			if err := c.Reply(Response{Content: content, Ephemeral: true}); err != nil {
-				b.logger.Error("reply missing permissions", "command", cmd.Name, "err", err)
-			}
-
-			return
-		}
-
-		b.run(c, cmd.Name, cmd.Run)
+		b.handleCommand(c)
 	case discordgo.InteractionMessageComponent:
-		component, params, ok := b.components.find(i.MessageComponentData().CustomID)
-		if !ok {
-			return
-		}
-
-		b.run(&Context{InteractionCreate: i, Session: s, DB: b.db, params: params}, component.ID, component.Run)
+		b.handleComponent(c)
+	default:
+		c.Logger.Debug("ignored interaction", "type", i.Type)
 	}
 }
 
-func (b *Bot) run(c *Context, name string, handler func(c *Context) error) {
+func (b *Bot) handleCommand(c *Context) {
+	cmd, ok := b.commands[c.ApplicationCommandData().Name]
+	if !ok {
+		return
+	}
+
+	c.Logger = c.Logger.With("handler", cmd.Name)
+
+	if missing := missingPermissions(c.AppPermissions, cmd.BotPermissions); missing != 0 {
+		reply(c, permissionsResponse(missing))
+		return
+	}
+
+	if cmd.Cooldown > 0 {
+		key := cooldownKey{command: cmd.Name, userID: c.UserID()}
+
+		if until, ok := b.cooldowns.take(key, cmd.Cooldown, time.Now()); !ok {
+			reply(c, cooldownResponse(until))
+			return
+		}
+	}
+
+	b.run(c, cmd.Run)
+}
+
+func (b *Bot) handleComponent(c *Context) {
+	if c.Message == nil {
+		return
+	}
+
+	component, params, ok := b.components.find(c.MessageComponentData().CustomID)
+	if !ok {
+		return
+	}
+
+	c.params = params
+	c.Logger = c.Logger.With("handler", component.ID)
+
+	b.run(c, component.Run)
+}
+
+func (b *Bot) run(c *Context, handler func(c *Context) error) {
 	err := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -160,14 +252,44 @@ func (b *Bot) run(c *Context, name string, handler func(c *Context) error) {
 		return
 	}
 
-	b.logger.Error("handler failed", "handler", name, "err", err)
+	c.Logger.Error("handler failed", "err", err)
+	reply(c, failureResponse())
+}
 
-	failure := Response{
-		Content:   fmt.Sprintf("%s Ops, algo deu errado do meu lado. Pode tentar de novo daqui a pouco?", emoji.Alert),
-		Ephemeral: true,
+func reply(c *Context, r Response) {
+	if err := c.Reply(r); err != nil {
+		c.Logger.Warn("reply failed", "err", err)
 	}
+}
 
-	if err := c.Reply(failure); err != nil {
-		b.logger.Warn("reply handler failure", "handler", name, "err", err)
-	}
+func permissionsResponse(missing int64) Response {
+	content := fmt.Sprintf(
+		"%s Preciso das permissões de %s aqui para usar este comando.",
+		emoji.Perm,
+		describePermissions(missing),
+	)
+
+	return Response{Content: content, Ephemeral: true}
+}
+
+func cooldownResponse(until time.Time) Response {
+	content := fmt.Sprintf(
+		"%s Calma! Você poderá usar este comando de novo <t:%d:R>.",
+		emoji.Alert,
+		until.Unix(),
+	)
+
+	return Response{Content: content, Ephemeral: true}
+}
+
+func shuttingDownResponse() Response {
+	content := fmt.Sprintf("%s Estou reiniciando agora. Tente de novo em alguns instantes!", emoji.Alert)
+
+	return Response{Content: content, Ephemeral: true}
+}
+
+func failureResponse() Response {
+	content := fmt.Sprintf("%s Ops, algo deu errado do meu lado. Pode tentar de novo daqui a pouco?", emoji.Alert)
+
+	return Response{Content: content, Ephemeral: true}
 }

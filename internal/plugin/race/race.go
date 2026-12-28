@@ -23,7 +23,9 @@ const (
 	animalsPerRow        = 5
 	maxMessageLength     = 2000
 	messagesBeforeResend = 7
+	commandCooldown      = 15 * time.Second
 	podiumTimeout        = 15 * time.Second
+	saveTimeout          = 10 * time.Second
 )
 
 var Plugin = &bangboo.Plugin{
@@ -63,6 +65,7 @@ var raceCommand = &bangboo.Command{
 		discordgo.PermissionSendMessages |
 		discordgo.PermissionEmbedLinks |
 		discordgo.PermissionAttachFiles,
+	Cooldown: commandCooldown,
 	Run: func(c *bangboo.Context) error {
 		r := newRace(options{
 			ID:         c.ID,
@@ -90,7 +93,11 @@ var raceCommand = &bangboo.Command{
 			return fmt.Errorf("send lobby: %w", err)
 		}
 
-		outcome := r.Wait()
+		outcome, err := r.Wait(c.Ctx)
+		if err != nil {
+			return interrupt(c, "")
+		}
+
 		runners := r.Runners()
 
 		if outcome == outcomeCancelled || len(runners) < minRunners {
@@ -128,7 +135,10 @@ var raceCommand = &bangboo.Command{
 		}
 
 		for !r.Finished() {
-			time.Sleep(tickInterval)
+			if err := bangboo.Sleep(c.Ctx, tickInterval); err != nil {
+				return interrupt(c, track.ID)
+			}
+
 			r.Advance()
 
 			content := trackContent(r.Ranking())
@@ -166,17 +176,20 @@ var raceCommand = &bangboo.Command{
 
 		ranking := r.Ranking()
 
-		err = database.SaveRace(context.Background(), c.DB, r.ChannelID, r.HostID, results(ranking))
-		if err != nil {
-			return fmt.Errorf("save race: %w", err)
-		}
+		saveErr := save(c, r, ranking)
 
-		ctx, cancel := context.WithTimeout(context.Background(), podiumTimeout)
+		ctx, cancel := context.WithTimeout(c.Ctx, podiumTimeout)
 		defer cancel()
 
 		podiumImage, err := buildPodium(ctx, c.Session, c.GuildID, ranking)
 		if err != nil {
-			return fmt.Errorf("build podium: %w", err)
+			c.Logger.Warn("build podium", "err", err)
+
+			if _, err := c.Session.ChannelMessageSendEmbed(c.ChannelID, resultEmbed(ranking)); err != nil {
+				return errors.Join(saveErr, fmt.Errorf("send result: %w", err))
+			}
+
+			return saveErr
 		}
 
 		_, err = c.Session.ChannelMessageSendComplex(c.ChannelID, &discordgo.MessageSend{
@@ -195,11 +208,42 @@ var raceCommand = &bangboo.Command{
 			},
 		})
 		if err != nil {
-			return fmt.Errorf("send result: %w", err)
+			return errors.Join(saveErr, fmt.Errorf("send result: %w", err))
 		}
 
-		return nil
+		return saveErr
 	},
+}
+
+func save(c *bangboo.Context, r *race, ranking []runner) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Ctx), saveTimeout)
+	defer cancel()
+
+	if err := database.SaveRace(ctx, c.DB, r.ChannelID, r.HostID, results(ranking)); err != nil {
+		return fmt.Errorf("save race: %w", err)
+	}
+
+	return nil
+}
+
+func interrupt(c *bangboo.Context, trackID string) error {
+	if trackID != "" {
+		if err := c.Session.ChannelMessageDelete(c.ChannelID, trackID); err != nil && !discord.IsUnknownMessage(err) {
+			c.Logger.Warn("delete track", "err", err)
+		}
+	}
+
+	if err := c.Delete(); err != nil && !discord.IsUnknownMessage(err) {
+		c.Logger.Warn("delete lobby", "err", err)
+	}
+
+	content := fmt.Sprintf("%s A corrida foi interrompida porque precisei reiniciar. Desculpe!", emoji.Alert)
+
+	if _, err := c.Session.ChannelMessageSend(c.ChannelID, content); err != nil {
+		return fmt.Errorf("send interruption: %w", err)
+	}
+
+	return nil
 }
 
 var joinButton = &bangboo.Component{
@@ -212,12 +256,12 @@ var joinButton = &bangboo.Component{
 
 		position, err := strconv.Atoi(c.Param("position"))
 		if err != nil {
-			return fmt.Errorf("parse animal position %q: %w", c.Param("position"), err)
+			return c.Ack()
 		}
 
 		err = r.Join(c.Member.User.ID, position)
 
-		isIgnorable := errors.Is(err, errAnimalTaken) || errors.Is(err, errLocked)
+		isIgnorable := errors.Is(err, errAnimalTaken) || errors.Is(err, errLocked) || errors.Is(err, errInvalidAnimal)
 		if err != nil && !isIgnorable {
 			return fmt.Errorf("join race: %w", err)
 		}
@@ -259,7 +303,8 @@ var cancelButton = &bangboo.Component{
 }
 
 func countMessages(s *discordgo.Session, m *discordgo.MessageCreate) {
-	if m.Author.ID == s.State.User.ID {
+	hasAuthor := m.Author != nil && s.State.User != nil
+	if !hasAuthor || m.Author.ID == s.State.User.ID {
 		return
 	}
 
@@ -322,6 +367,28 @@ func lobbyEmbed(r *race, runners []runner, footer *discordgo.MessageEmbedFooter)
 		Description: fmt.Sprintf("%s\n\n-# %s", list, status),
 		Color:       discord.EmbedColor,
 		Footer:      footer,
+	}
+}
+
+func resultEmbed(ranking []runner) *discordgo.MessageEmbed {
+	medals := []string{"🥇", "🥈", "🥉"}
+	top := ranking[:min(len(ranking), podiumSize)]
+
+	lines := make([]string, 0, len(top))
+	for i, runner := range top {
+		lines = append(lines, fmt.Sprintf(
+			"%s %s <@%s> - %.2f",
+			medals[i],
+			runner.Animal,
+			runner.UserID,
+			float64(runner.Progress)/10,
+		))
+	}
+
+	return &discordgo.MessageEmbed{
+		Title:       fmt.Sprintf("%s Resultado da corrida", emoji.Podium),
+		Description: strings.Join(lines, "\n"),
+		Color:       discord.EmbedColor,
 	}
 }
 

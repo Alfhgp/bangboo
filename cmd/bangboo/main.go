@@ -43,6 +43,8 @@ func run(logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	context.AfterFunc(ctx, stop)
+
 	db, err := database.Open(ctx, cfg.DatabasePath)
 	if err != nil {
 		return err

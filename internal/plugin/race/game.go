@@ -2,6 +2,7 @@ package race
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"math/rand/v2"
 	"slices"
@@ -136,16 +137,25 @@ func (r *race) Cancel(userID string) {
 	}
 }
 
-func (r *race) Wait() outcome {
+func (r *race) Wait(ctx context.Context) (outcome, error) {
+	timer := time.NewTimer(time.Until(r.StartsAt))
+	defer timer.Stop()
+
 	select {
 	case outcome := <-r.outcome:
-		return outcome
-	case <-time.After(time.Until(r.StartsAt)):
+		return outcome, nil
+	case <-ctx.Done():
+		r.mu.Lock()
+		r.settle(outcomeCancelled)
+		r.mu.Unlock()
+
+		return outcomeCancelled, ctx.Err()
+	case <-timer.C:
 		r.mu.Lock()
 		r.settle(outcomeStarted)
 		r.mu.Unlock()
 
-		return <-r.outcome
+		return <-r.outcome, nil
 	}
 }
 

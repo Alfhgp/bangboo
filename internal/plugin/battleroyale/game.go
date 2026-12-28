@@ -2,6 +2,7 @@ package battleroyale
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -14,6 +15,7 @@ const (
 	minPlayers    = 5
 	maxPlayers    = 30
 	lobbyIdleTime = time.Minute
+	maxLobbyTime  = 5 * time.Minute
 	startDelay    = 3500 * time.Millisecond
 	roundInterval = 4500 * time.Millisecond
 	resultDelay   = 1500 * time.Millisecond
@@ -63,6 +65,7 @@ type battle struct {
 	mu          sync.Mutex
 	players     []player
 	startsAt    time.Time
+	deadline    time.Time
 	isLocked    bool
 	outcome     chan outcome
 	log         []string
@@ -73,13 +76,16 @@ type battle struct {
 }
 
 func newBattle(opts options) *battle {
+	now := time.Now()
+
 	return &battle{
 		ID:          opts.ID,
 		ChannelID:   opts.ChannelID,
 		HostID:      opts.HostID,
 		BotName:     opts.BotName,
 		GuildName:   opts.GuildName,
-		startsAt:    time.Now().Add(lobbyIdleTime),
+		startsAt:    now.Add(lobbyIdleTime),
+		deadline:    now.Add(maxLobbyTime),
 		outcome:     make(chan outcome, 1),
 		usedPhrases: make(map[string]bool),
 	}
@@ -94,6 +100,9 @@ func (b *battle) Toggle(userID string) {
 	}
 
 	b.startsAt = time.Now().Add(lobbyIdleTime)
+	if b.startsAt.After(b.deadline) {
+		b.startsAt = b.deadline
+	}
 
 	i := slices.IndexFunc(b.players, func(player player) bool {
 		return player.UserID == userID
@@ -129,24 +138,39 @@ func (b *battle) Cancel(userID string) {
 	}
 }
 
-func (b *battle) Wait() outcome {
+func (b *battle) Wait(ctx context.Context) (outcome, error) {
 	for {
-		select {
-		case outcome := <-b.outcome:
-			return outcome
-		case <-time.After(time.Until(b.StartsAt())):
-			b.mu.Lock()
-
-			if time.Now().Before(b.startsAt) {
-				b.mu.Unlock()
-				continue
-			}
-
-			b.settle(outcomeStarted)
-			b.mu.Unlock()
-
-			return <-b.outcome
+		if outcome, ok, err := b.waitUntilStart(ctx); ok || err != nil {
+			return outcome, err
 		}
+	}
+}
+
+func (b *battle) waitUntilStart(ctx context.Context) (outcome, bool, error) {
+	timer := time.NewTimer(time.Until(b.StartsAt()))
+	defer timer.Stop()
+
+	select {
+	case outcome := <-b.outcome:
+		return outcome, true, nil
+	case <-ctx.Done():
+		b.mu.Lock()
+		b.settle(outcomeCancelled)
+		b.mu.Unlock()
+
+		return outcomeCancelled, true, ctx.Err()
+	case <-timer.C:
+		b.mu.Lock()
+
+		if time.Now().Before(b.startsAt) {
+			b.mu.Unlock()
+			return outcomeUnknown, false, nil
+		}
+
+		b.settle(outcomeStarted)
+		b.mu.Unlock()
+
+		return <-b.outcome, true, nil
 	}
 }
 
