@@ -8,6 +8,12 @@ import (
 	"github.com/bwmarrin/discordgo"
 )
 
+const (
+	SendMessages = discordgo.PermissionViewChannel | discordgo.PermissionSendMessages
+	SendEmbeds   = SendMessages | discordgo.PermissionEmbedLinks
+	SendFiles    = SendEmbeds | discordgo.PermissionAttachFiles
+)
+
 var permissionNames = map[int64]string{
 	discordgo.PermissionViewChannel:  "ver o canal",
 	discordgo.PermissionSendMessages: "enviar mensagens",

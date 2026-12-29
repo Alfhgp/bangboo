@@ -1,8 +1,6 @@
 package bangboo
 
 import (
-	"time"
-
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -11,7 +9,6 @@ type Command struct {
 	Description    string
 	Options        []*discordgo.ApplicationCommandOption
 	BotPermissions int64
-	Cooldown       time.Duration
 	Run            func(c *Context) error
 }
 

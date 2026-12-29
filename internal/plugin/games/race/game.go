@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"sync"
@@ -14,7 +15,8 @@ const (
 	minRunners    = 2
 	maxRunners    = 20
 	maxDistance   = 10
-	lobbyDuration = time.Minute
+	lobbyIdleTime = time.Minute
+	maxLobbyTime  = 5 * time.Minute
 	tickInterval  = 2 * time.Second
 	podiumSize    = 3
 )
@@ -36,11 +38,13 @@ const (
 )
 
 type options struct {
-	ID         string
-	ChannelID  string
-	HostID     string
-	MaxRunners int
-	Goal       int
+	ID            string
+	ChannelID     string
+	HostID        string
+	HostName      string
+	HostAvatarURL string
+	MaxRunners    int
+	Goal          int
 }
 
 type runner struct {
@@ -49,32 +53,43 @@ type runner struct {
 	Progress int
 }
 
+func (r runner) Distance() string {
+	return fmt.Sprintf("%.2f", float64(r.Progress)/10)
+}
+
 type race struct {
-	ID         string
-	ChannelID  string
-	HostID     string
-	MaxRunners int
-	Goal       int
-	Animals    []string
-	StartsAt   time.Time
+	ID            string
+	ChannelID     string
+	HostID        string
+	HostName      string
+	HostAvatarURL string
+	MaxRunners    int
+	Goal          int
+	Animals       []string
 
 	mu       sync.Mutex
 	runners  []runner
+	startsAt time.Time
+	deadline time.Time
 	isLocked bool
 	outcome  chan outcome
-	messages int
 }
 
 func newRace(opts options) *race {
+	now := time.Now()
+
 	return &race{
-		ID:         opts.ID,
-		ChannelID:  opts.ChannelID,
-		HostID:     opts.HostID,
-		MaxRunners: opts.MaxRunners,
-		Goal:       opts.Goal,
-		Animals:    pickAnimals(),
-		StartsAt:   time.Now().Add(lobbyDuration),
-		outcome:    make(chan outcome, 1),
+		ID:            opts.ID,
+		ChannelID:     opts.ChannelID,
+		HostID:        opts.HostID,
+		HostName:      opts.HostName,
+		HostAvatarURL: opts.HostAvatarURL,
+		MaxRunners:    opts.MaxRunners,
+		Goal:          opts.Goal,
+		Animals:       pickAnimals(),
+		startsAt:      now.Add(lobbyIdleTime),
+		deadline:      now.Add(maxLobbyTime),
+		outcome:       make(chan outcome, 1),
 	}
 }
 
@@ -98,6 +113,8 @@ func (r *race) Join(userID string, position int) error {
 	if taken {
 		return errAnimalTaken
 	}
+
+	r.extendLobby()
 
 	joined := runner{UserID: userID, Animal: animal}
 
@@ -138,24 +155,52 @@ func (r *race) Cancel(userID string) {
 }
 
 func (r *race) Wait(ctx context.Context) (outcome, error) {
-	timer := time.NewTimer(time.Until(r.StartsAt))
+	for {
+		if outcome, ok, err := r.waitUntilStart(ctx); ok || err != nil {
+			return outcome, err
+		}
+	}
+}
+
+func (r *race) waitUntilStart(ctx context.Context) (outcome, bool, error) {
+	timer := time.NewTimer(time.Until(r.StartsAt()))
 	defer timer.Stop()
 
 	select {
 	case outcome := <-r.outcome:
-		return outcome, nil
+		return outcome, true, nil
 	case <-ctx.Done():
 		r.mu.Lock()
 		r.settle(outcomeCancelled)
 		r.mu.Unlock()
 
-		return outcomeCancelled, ctx.Err()
+		return outcomeCancelled, true, ctx.Err()
 	case <-timer.C:
 		r.mu.Lock()
+
+		if time.Now().Before(r.startsAt) {
+			r.mu.Unlock()
+			return outcomeUnknown, false, nil
+		}
+
 		r.settle(outcomeStarted)
 		r.mu.Unlock()
 
-		return <-r.outcome, nil
+		return <-r.outcome, true, nil
+	}
+}
+
+func (r *race) StartsAt() time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.startsAt
+}
+
+func (r *race) extendLobby() {
+	r.startsAt = time.Now().Add(lobbyIdleTime)
+	if r.startsAt.After(r.deadline) {
+		r.startsAt = r.deadline
 	}
 }
 
@@ -185,27 +230,6 @@ func (r *race) Finished() bool {
 	return slices.ContainsFunc(r.runners, func(runner runner) bool {
 		return runner.Progress >= r.Goal*10
 	})
-}
-
-func (r *race) CountMessage() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	r.messages++
-}
-
-func (r *race) Messages() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	return r.messages
-}
-
-func (r *race) ResetMessages() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	r.messages = 0
 }
 
 func (r *race) IsLocked() bool {

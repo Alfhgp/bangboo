@@ -42,11 +42,13 @@ const (
 )
 
 type options struct {
-	ID        string
-	ChannelID string
-	HostID    string
-	BotName   string
-	GuildName string
+	ID            string
+	ChannelID     string
+	HostID        string
+	HostName      string
+	HostAvatarURL string
+	BotName       string
+	GuildName     string
 }
 
 type player struct {
@@ -56,11 +58,13 @@ type player struct {
 }
 
 type battle struct {
-	ID        string
-	ChannelID string
-	HostID    string
-	BotName   string
-	GuildName string
+	ID            string
+	ChannelID     string
+	HostID        string
+	HostName      string
+	HostAvatarURL string
+	BotName       string
+	GuildName     string
 
 	mu          sync.Mutex
 	players     []player
@@ -72,22 +76,23 @@ type battle struct {
 	usedPhrases map[string]bool
 	events      int
 	respawns    int
-	messages    int
 }
 
 func newBattle(opts options) *battle {
 	now := time.Now()
 
 	return &battle{
-		ID:          opts.ID,
-		ChannelID:   opts.ChannelID,
-		HostID:      opts.HostID,
-		BotName:     opts.BotName,
-		GuildName:   opts.GuildName,
-		startsAt:    now.Add(lobbyIdleTime),
-		deadline:    now.Add(maxLobbyTime),
-		outcome:     make(chan outcome, 1),
-		usedPhrases: make(map[string]bool),
+		ID:            opts.ID,
+		ChannelID:     opts.ChannelID,
+		HostID:        opts.HostID,
+		HostName:      opts.HostName,
+		HostAvatarURL: opts.HostAvatarURL,
+		BotName:       opts.BotName,
+		GuildName:     opts.GuildName,
+		startsAt:      now.Add(lobbyIdleTime),
+		deadline:      now.Add(maxLobbyTime),
+		outcome:       make(chan outcome, 1),
+		usedPhrases:   make(map[string]bool),
 	}
 }
 
@@ -300,27 +305,6 @@ func (b *battle) Log() []string {
 	defer b.mu.Unlock()
 
 	return slices.Clone(b.log[max(0, len(b.log)-logSize):])
-}
-
-func (b *battle) CountMessage() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	b.messages++
-}
-
-func (b *battle) Messages() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	return b.messages
-}
-
-func (b *battle) ResetMessages() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	b.messages = 0
 }
 
 func (b *battle) IsLocked() bool {

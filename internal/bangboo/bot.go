@@ -28,7 +28,7 @@ type Bot struct {
 	commands   map[string]*Command
 	defs       []*discordgo.ApplicationCommand
 	components *router
-	cooldowns  *cooldowns
+	live       *liveRegistry
 
 	mu       sync.Mutex
 	ctx      context.Context
@@ -51,11 +51,12 @@ func New(cfg config.Config, db *sql.DB, logger *slog.Logger) (*Bot, error) {
 		logger:     logger,
 		commands:   make(map[string]*Command),
 		components: newRouter(),
-		cooldowns:  newCooldowns(),
+		live:       newLiveRegistry(),
 	}
 
 	session.AddHandler(b.onReady)
 	session.AddHandler(b.onInteraction)
+	session.AddHandler(b.onMessage)
 
 	return b, nil
 }
@@ -162,6 +163,15 @@ func (b *Bot) onReady(_ *discordgo.Session, r *discordgo.Ready) {
 	b.logger.Info("logged in", "user", r.User.String())
 }
 
+func (b *Bot) onMessage(s *discordgo.Session, m *discordgo.MessageCreate) {
+	hasAuthor := m.Author != nil && s.State.User != nil
+	if !hasAuthor || m.Author.ID == s.State.User.ID {
+		return
+	}
+
+	b.live.bump(m.ChannelID)
+}
+
 func (b *Bot) onInteraction(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	isGuildMember := i.GuildID != "" && i.Member != nil && i.Member.User != nil
 	if !isGuildMember {
@@ -185,6 +195,7 @@ func (b *Bot) onInteraction(s *discordgo.Session, i *discordgo.InteractionCreate
 			"channel", i.ChannelID,
 			"user", i.Member.User.ID,
 		),
+		live: b.live,
 	}
 
 	switch i.Type {
@@ -208,15 +219,6 @@ func (b *Bot) handleCommand(c *Context) {
 	if missing := missingPermissions(c.AppPermissions, cmd.BotPermissions); missing != 0 {
 		reply(c, permissionsResponse(missing))
 		return
-	}
-
-	if cmd.Cooldown > 0 {
-		key := cooldownKey{command: cmd.Name, userID: c.UserID()}
-
-		if until, ok := b.cooldowns.take(key, cmd.Cooldown, time.Now()); !ok {
-			reply(c, cooldownResponse(until))
-			return
-		}
 	}
 
 	b.run(c, cmd.Run)
@@ -267,16 +269,6 @@ func permissionsResponse(missing int64) Response {
 		"%s Preciso das permissões de %s aqui para usar este comando.",
 		emoji.Perm,
 		describePermissions(missing),
-	)
-
-	return Response{Content: content, Ephemeral: true}
-}
-
-func cooldownResponse(until time.Time) Response {
-	content := fmt.Sprintf(
-		"%s Calma! Você poderá usar este comando de novo <t:%d:R>.",
-		emoji.Alert,
-		until.Unix(),
 	)
 
 	return Response{Content: content, Ephemeral: true}
