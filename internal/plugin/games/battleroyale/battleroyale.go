@@ -1,6 +1,7 @@
 package battleroyale
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 const (
 	maxEmbedDescription = 4096
 	saveTimeout         = 10 * time.Second
+	resultTimeout       = 15 * time.Second
 )
 
 func New() *bangboo.Plugin {
@@ -40,7 +42,7 @@ func battleRoyaleCommand(tracker *bangboo.Tracker[*battle]) *bangboo.Command {
 	return &bangboo.Command{
 		Name:           "battleroyale",
 		Description:    "Entre na Arena e lute por sua vida!",
-		BotPermissions: bangboo.SendEmbeds,
+		BotPermissions: bangboo.SendFiles,
 		Run: func(c *bangboo.Context) error {
 			guild, err := c.Guild()
 			if err != nil {
@@ -208,7 +210,7 @@ func save(c *bangboo.Context, b *battle) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Ctx), saveTimeout)
 	defer cancel()
 
-	err := database.SaveBattle(ctx, c.DB, b.ChannelID, b.HostID, results(b.Scoreboard()))
+	err := database.SaveBattle(ctx, c.DB, results(b.Scoreboard()))
 	if err != nil {
 		return fmt.Errorf("save battle: %w", err)
 	}
@@ -217,7 +219,32 @@ func save(c *bangboo.Context, b *battle) error {
 }
 
 func sendResult(c *bangboo.Context, b *battle) error {
-	_, err := c.Send(bangboo.Response{Embeds: []*discordgo.MessageEmbed{resultEmbed(b)}})
+	embed := resultEmbed(b)
+
+	ctx, cancel := context.WithTimeout(c.Ctx, resultTimeout)
+	defer cancel()
+
+	image, err := buildPodium(ctx, c, b)
+	if err != nil {
+		c.Logger.Warn("build podium", "err", err)
+
+		_, err = c.Send(bangboo.Response{Embeds: []*discordgo.MessageEmbed{embed}})
+
+		return err
+	}
+
+	embed.Image = &discordgo.MessageEmbedImage{URL: "attachment://podium.png"}
+
+	_, err = c.Send(bangboo.Response{
+		Embeds: []*discordgo.MessageEmbed{embed},
+		Files: []*discordgo.File{
+			{
+				Name:        "podium.png",
+				ContentType: "image/png",
+				Reader:      bytes.NewReader(image),
+			},
+		},
+	})
 
 	return err
 }

@@ -1,3 +1,3 @@
 package discord
 
-const EmbedColor = 0xFF6B00
+const EmbedColor = 0xD4813D

@@ -15,8 +15,8 @@ import (
 )
 
 var (
-	textColor      = color.NRGBA{R: 0xFF, G: 0x6B, B: 0x00, A: 0xFF}
-	mutedTextColor = color.NRGBA{R: 0xFF, G: 0x6B, B: 0x00, A: 0xCC}
+	textColor      = color.NRGBA{R: 0xD4, G: 0x81, B: 0x3D, A: 0xFF}
+	mutedTextColor = color.NRGBA{R: 0xD4, G: 0x81, B: 0x3D, A: 0xCC}
 )
 
 func newCanvas(background []byte) (*image.RGBA, error) {

@@ -213,7 +213,7 @@ func finish(c *bangboo.Context, r *race) error {
 	}
 
 	ranking := r.Ranking()
-	saveErr := save(c, r, ranking)
+	saveErr := save(c, ranking)
 
 	if err := sendResult(c, ranking); err != nil {
 		return errors.Join(saveErr, fmt.Errorf("send result: %w", err))
@@ -230,11 +230,11 @@ func closeLobby(c *bangboo.Context) error {
 	return nil
 }
 
-func save(c *bangboo.Context, r *race, ranking []runner) error {
+func save(c *bangboo.Context, ranking []runner) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Ctx), saveTimeout)
 	defer cancel()
 
-	err := database.SaveRace(ctx, c.DB, r.ChannelID, r.HostID, results(ranking))
+	err := database.SaveRace(ctx, c.DB, results(ranking))
 	if err != nil {
 		return fmt.Errorf("save race: %w", err)
 	}
